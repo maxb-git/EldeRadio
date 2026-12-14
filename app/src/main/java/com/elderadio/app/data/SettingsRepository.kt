@@ -1,0 +1,170 @@
+package com.elderadio.app.data
+
+import android.content.Context
+import androidx.datastore.core.DataStore
+import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.booleanPreferencesKey
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.intPreferencesKey
+import androidx.datastore.preferences.core.longPreferencesKey
+import androidx.datastore.preferences.core.stringPreferencesKey
+import androidx.datastore.preferences.preferencesDataStore
+import com.elderadio.app.BuildConfig
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "elderadio_settings")
+
+data class CaregiverSettings(
+    val driveFolderId: String = BuildConfig.DEFAULT_DRIVE_FOLDER_ID,
+    val driveApiKey: String = BuildConfig.DEFAULT_DRIVE_API_KEY,
+    val githubRepo: String = BuildConfig.DEFAULT_GITHUB_REPO,
+    val githubToken: String = "",
+    val sleepTimerEnabled: Boolean = true,
+    /** Minutes from midnight (0..1439). Default 20:00 (8:00 PM) = 1200. */
+    val sleepWindowStartMinutes: Int = 20 * 60,
+    /** Minutes from midnight (0..1439). Default 06:00 (6:00 AM) = 360. */
+    val sleepWindowEndMinutes: Int = 6 * 60,
+    val sleepDurationMinutes: Int = 10,
+    val wifiOnlySync: Boolean = true,
+    val deleteRemovedBooks: Boolean = true,
+    val lastSyncTimestampMs: Long = 0L,
+    val lastSyncSummary: String = "Not synced yet",
+    val pendingUpdateVersionName: String = "",
+    val pendingUpdateVersionCode: Int = 0,
+    val pendingUpdateApkPath: String = "",
+    val pendingUpdateReleaseNotes: String = ""
+) {
+    val isDriveConfigured: Boolean
+        get() = driveFolderId.isNotBlank() && driveApiKey.isNotBlank()
+
+    val hasPendingUpdate: Boolean
+        get() = pendingUpdateVersionCode > BuildConfig.VERSION_CODE &&
+            pendingUpdateApkPath.isNotBlank()
+}
+
+class SettingsRepository(private val context: Context) {
+
+    private object Keys {
+        val DRIVE_FOLDER_ID = stringPreferencesKey("drive_folder_id")
+        val DRIVE_API_KEY = stringPreferencesKey("drive_api_key")
+        val GITHUB_REPO = stringPreferencesKey("github_repo")
+        val GITHUB_TOKEN = stringPreferencesKey("github_token")
+        val SLEEP_TIMER_ENABLED = booleanPreferencesKey("sleep_timer_enabled")
+        val SLEEP_WINDOW_START_MINUTES = intPreferencesKey("sleep_window_start_minutes")
+        val SLEEP_WINDOW_END_MINUTES = intPreferencesKey("sleep_window_end_minutes")
+        val SLEEP_DURATION_MINUTES = intPreferencesKey("sleep_duration_minutes")
+        val WIFI_ONLY_SYNC = booleanPreferencesKey("wifi_only_sync")
+        val DELETE_REMOVED_BOOKS = booleanPreferencesKey("delete_removed_books")
+        val LAST_SYNC_TIMESTAMP_MS = longPreferencesKey("last_sync_timestamp_ms")
+        val LAST_SYNC_SUMMARY = stringPreferencesKey("last_sync_summary")
+        val PENDING_UPDATE_VERSION_NAME = stringPreferencesKey("pending_update_version_name")
+        val PENDING_UPDATE_VERSION_CODE = intPreferencesKey("pending_update_version_code")
+        val PENDING_UPDATE_APK_PATH = stringPreferencesKey("pending_update_apk_path")
+        val PENDING_UPDATE_RELEASE_NOTES = stringPreferencesKey("pending_update_release_notes")
+    }
+
+    val settingsFlow: Flow<CaregiverSettings> = context.dataStore.data.map { prefs ->
+        CaregiverSettings(
+            driveFolderId = prefs[Keys.DRIVE_FOLDER_ID] ?: BuildConfig.DEFAULT_DRIVE_FOLDER_ID,
+            driveApiKey = prefs[Keys.DRIVE_API_KEY] ?: BuildConfig.DEFAULT_DRIVE_API_KEY,
+            githubRepo = prefs[Keys.GITHUB_REPO] ?: BuildConfig.DEFAULT_GITHUB_REPO,
+            githubToken = prefs[Keys.GITHUB_TOKEN] ?: "",
+            sleepTimerEnabled = prefs[Keys.SLEEP_TIMER_ENABLED] ?: true,
+            sleepWindowStartMinutes = prefs[Keys.SLEEP_WINDOW_START_MINUTES] ?: (20 * 60),
+            sleepWindowEndMinutes = prefs[Keys.SLEEP_WINDOW_END_MINUTES] ?: (6 * 60),
+            sleepDurationMinutes = prefs[Keys.SLEEP_DURATION_MINUTES] ?: 10,
+            wifiOnlySync = prefs[Keys.WIFI_ONLY_SYNC] ?: true,
+            deleteRemovedBooks = prefs[Keys.DELETE_REMOVED_BOOKS] ?: true,
+            lastSyncTimestampMs = prefs[Keys.LAST_SYNC_TIMESTAMP_MS] ?: 0L,
+            lastSyncSummary = prefs[Keys.LAST_SYNC_SUMMARY] ?: "Not synced yet",
+            pendingUpdateVersionName = prefs[Keys.PENDING_UPDATE_VERSION_NAME] ?: "",
+            pendingUpdateVersionCode = prefs[Keys.PENDING_UPDATE_VERSION_CODE] ?: 0,
+            pendingUpdateApkPath = prefs[Keys.PENDING_UPDATE_APK_PATH] ?: "",
+            pendingUpdateReleaseNotes = prefs[Keys.PENDING_UPDATE_RELEASE_NOTES] ?: ""
+        )
+    }
+
+    suspend fun getSettings(): CaregiverSettings = settingsFlow.first()
+
+    suspend fun updateDriveConfig(folderId: String, apiKey: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DRIVE_FOLDER_ID] = extractFolderId(folderId)
+            prefs[Keys.DRIVE_API_KEY] = apiKey.trim()
+        }
+    }
+
+    suspend fun updateGitHubConfig(repo: String, token: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.GITHUB_REPO] = repo.trim().removePrefix("https://github.com/").removeSuffix(".git").trim('/')
+            prefs[Keys.GITHUB_TOKEN] = token.trim()
+        }
+    }
+
+    suspend fun updateSleepTimerConfig(
+        enabled: Boolean,
+        startMinutes: Int,
+        endMinutes: Int,
+        durationMinutes: Int
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.SLEEP_TIMER_ENABLED] = enabled
+            prefs[Keys.SLEEP_WINDOW_START_MINUTES] = startMinutes.coerceIn(0, 24 * 60 - 1)
+            prefs[Keys.SLEEP_WINDOW_END_MINUTES] = endMinutes.coerceIn(0, 24 * 60 - 1)
+            prefs[Keys.SLEEP_DURATION_MINUTES] = durationMinutes.coerceIn(1, 180)
+        }
+    }
+
+    suspend fun updateSyncPreferences(wifiOnly: Boolean, deleteRemovedBooks: Boolean) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.WIFI_ONLY_SYNC] = wifiOnly
+            prefs[Keys.DELETE_REMOVED_BOOKS] = deleteRemovedBooks
+        }
+    }
+
+    suspend fun recordSyncResult(timestampMs: Long, summary: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_SYNC_TIMESTAMP_MS] = timestampMs
+            prefs[Keys.LAST_SYNC_SUMMARY] = summary
+        }
+    }
+
+    suspend fun savePendingUpdate(
+        versionName: String,
+        versionCode: Int,
+        apkPath: String,
+        releaseNotes: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.PENDING_UPDATE_VERSION_NAME] = versionName
+            prefs[Keys.PENDING_UPDATE_VERSION_CODE] = versionCode
+            prefs[Keys.PENDING_UPDATE_APK_PATH] = apkPath
+            prefs[Keys.PENDING_UPDATE_RELEASE_NOTES] = releaseNotes
+        }
+    }
+
+    suspend fun clearPendingUpdate() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.PENDING_UPDATE_VERSION_NAME)
+            prefs.remove(Keys.PENDING_UPDATE_VERSION_CODE)
+            prefs.remove(Keys.PENDING_UPDATE_APK_PATH)
+            prefs.remove(Keys.PENDING_UPDATE_RELEASE_NOTES)
+        }
+    }
+
+    companion object {
+        /**
+         * Accepts either a raw Google Drive folder ID or a full Google Drive folder URL
+         * (e.g. https://drive.google.com/drive/folders/1AbC...xyz?usp=sharing).
+         */
+        fun extractFolderId(input: String): String {
+            val trimmed = input.trim()
+            val foldersMatch = Regex("""/folders/([a-zA-Z0-9_-]+)""").find(trimmed)
+            if (foldersMatch != null) return foldersMatch.groupValues[1]
+            val idParamMatch = Regex("""[?&]id=([a-zA-Z0-9_-]+)""").find(trimmed)
+            if (idParamMatch != null) return idParamMatch.groupValues[1]
+            return trimmed
+        }
+    }
+}

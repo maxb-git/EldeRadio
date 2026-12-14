@@ -1,0 +1,15 @@
+# Copy this file to local.properties (which is gitignored) for local builds.
+# sdk.dir is set automatically by Android Studio or your local setup script.
+# sdk.dir=C\:\\Users\\YOUR_USER\\AppData\\Local\\Android\\Sdk
+
+# Optional: Pre-populate Caregiver Settings defaults in local builds.
+# Leave blank for public GitHub Releases — configure directly on her phone in Caregiver Settings!
+# ELDERADIO_DRIVE_FOLDER_ID=
+# ELDERADIO_DRIVE_API_KEY=
+# ELDERADIO_GITHUB_REPO=maxb-git/EldeRadio
+
+# Optional: Release signing (keep your keystore safe and NEVER commit it!)
+# ELDERADIO_KEYSTORE_FILE=elderadio-release.jks
+# ELDERADIO_KEYSTORE_PASSWORD=
+# ELDERADIO_KEY_ALIAS=elderadio
+# ELDERADIO_KEY_PASSWORD=

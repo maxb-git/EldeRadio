@@ -1,0 +1,26 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+    <!-- Warm headphones arch -->
+    <path
+        android:fillColor="#00000000"
+        android:pathData="M29,56 C29,40 40,29 54,29 C68,29 79,40 79,56"
+        android:strokeWidth="6"
+        android:strokeColor="#F4C95D"
+        android:strokeLineCap="round" />
+    <!-- Left earcup -->
+    <path
+        android:fillColor="#F4C95D"
+        android:pathData="M24,52 L32,52 C34.2,52 36,53.8 36,56 L36,68 C36,70.2 34.2,72 32,72 L24,72 C21.8,72 20,70.2 20,68 L20,56 C20,53.8 21.8,52 24,52 Z" />
+    <!-- Right earcup -->
+    <path
+        android:fillColor="#F4C95D"
+        android:pathData="M76,52 L84,52 C86.2,52 88,53.8 88,56 L88,68 C88,70.2 86.2,72 84,72 L76,72 C73.8,72 72,70.2 72,68 L72,56 C72,53.8 73.8,52 76,52 Z" />
+    <!-- Play triangle in center -->
+    <path
+        android:fillColor="#FAF6F0"
+        android:pathData="M46,47 L67,59 L46,71 Z" />
+</vector>

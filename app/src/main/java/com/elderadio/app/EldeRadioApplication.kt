@@ -1,0 +1,60 @@
+package com.elderadio.app
+
+import android.app.Application
+import com.elderadio.app.data.AppDatabase
+import com.elderadio.app.data.SettingsRepository
+import com.elderadio.app.media.AudiobookPlayerController
+import com.elderadio.app.sync.BookSyncEngine
+import com.elderadio.app.sync.DailySyncWorker
+import com.elderadio.app.update.GitHubUpdater
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
+
+class EldeRadioApplication : Application() {
+
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    lateinit var database: AppDatabase
+        private set
+    lateinit var settingsRepository: SettingsRepository
+        private set
+    lateinit var playerController: AudiobookPlayerController
+        private set
+    lateinit var syncEngine: BookSyncEngine
+        private set
+    lateinit var gitHubUpdater: GitHubUpdater
+        private set
+
+    override fun onCreate() {
+        super.onCreate()
+        database = AppDatabase.getInstance(this)
+        settingsRepository = SettingsRepository(this)
+        playerController = AudiobookPlayerController(
+            context = this,
+            bookDao = database.bookDao(),
+            settingsRepository = settingsRepository
+        )
+        syncEngine = BookSyncEngine(
+            context = this,
+            bookDao = database.bookDao(),
+            settingsRepository = settingsRepository
+        )
+        gitHubUpdater = GitHubUpdater(
+            context = this,
+            settingsRepository = settingsRepository
+        )
+
+        appScope.launch {
+            val settings = settingsRepository.getSettings()
+            DailySyncWorker.scheduleDailySync(this@EldeRadioApplication, settings.wifiOnlySync)
+
+            // If it has been more than 24 hours since the last sync, kick off a background sync politely
+            val dayMs = 24L * 60L * 60L * 1000L
+            if (settings.isDriveConfigured && (System.currentTimeMillis() - settings.lastSyncTimestampMs) >= dayMs) {
+                DailySyncWorker.enqueueImmediateSync(this@EldeRadioApplication)
+            }
+        }
+    }
+}
