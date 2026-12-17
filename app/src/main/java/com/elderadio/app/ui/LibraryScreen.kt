@@ -193,33 +193,47 @@ fun LibraryScreen(
                 item(key = "sync_progress") {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = EldeColors.NavyLight),
+                        border = BorderStroke(1.5.dp, EldeColors.Navy),
                         shape = RoundedCornerShape(16.dp),
                         modifier = Modifier.fillMaxWidth()
                     ) {
-                        Row(
+                        Column(
                             modifier = Modifier.padding(18.dp),
-                            verticalAlignment = Alignment.CenterVertically
+                            verticalArrangement = Arrangement.spacedBy(10.dp)
                         ) {
-                            CircularProgressIndicator(
-                                color = EldeColors.Navy,
-                                strokeWidth = 4.dp,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Spacer(Modifier.width(16.dp))
-                            Column {
-                                Text(
-                                    text = syncProgress.statusMessage.ifBlank { "Checking for new books..." },
-                                    fontSize = 18.sp,
-                                    fontWeight = FontWeight.SemiBold,
-                                    color = EldeColors.Navy
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                CircularProgressIndicator(
+                                    color = EldeColors.Navy,
+                                    strokeWidth = 4.dp,
+                                    modifier = Modifier.size(30.dp)
                                 )
-                                if (syncProgress.filesTotal > 0) {
+                                Spacer(Modifier.width(14.dp))
+                                Column(modifier = Modifier.weight(1f)) {
                                     Text(
-                                        text = "Downloaded ${syncProgress.filesCompleted} of ${syncProgress.filesTotal}",
-                                        fontSize = 16.sp,
-                                        color = EldeColors.TextSecondary
+                                        text = syncProgress.statusMessage.ifBlank { "Checking for new books..." },
+                                        fontSize = 18.sp,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = EldeColors.Navy
                                     )
+                                    if (syncProgress.filesTotal > 0) {
+                                        Text(
+                                            text = "File ${syncProgress.filesCompleted + 1} of ${syncProgress.filesTotal} • Continues even if screen turns off",
+                                            fontSize = 14.sp,
+                                            color = EldeColors.TextSecondary
+                                        )
+                                    }
                                 }
+                            }
+                            if (syncProgress.currentFilePercent in 0..100) {
+                                LinearProgressIndicator(
+                                    progress = { syncProgress.currentFilePercent / 100f },
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .height(10.dp)
+                                        .clip(RoundedCornerShape(5.dp)),
+                                    color = EldeColors.PlayGreen,
+                                    trackColor = Color.White
+                                )
                             }
                         }
                     }

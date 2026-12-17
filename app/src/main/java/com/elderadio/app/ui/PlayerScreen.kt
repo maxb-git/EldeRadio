@@ -549,63 +549,56 @@ fun PlayerScreen(
                 }
             }
 
-            // Inline Chapters List right below while listening!
-            Card(
-                colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
-                border = BorderStroke(2.dp, EldeColors.CardBorder),
-                shape = RoundedCornerShape(20.dp),
-                modifier = Modifier.fillMaxWidth()
-            ) {
-                Column(
-                    modifier = Modifier.padding(16.dp),
-                    verticalArrangement = Arrangement.spacedBy(12.dp)
+            // Inline Chapters List — only shown when the book actually has chapters!
+            if (chapters.size > 1) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
+                    border = BorderStroke(2.dp, EldeColors.CardBorder),
+                    shape = RoundedCornerShape(20.dp),
+                    modifier = Modifier.fillMaxWidth()
                 ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
-                        Text(
-                            text = if (chapters.size > 1) "Chapters (${chapters.size})" else "Chapters",
-                            color = EldeColors.Navy,
-                            fontSize = 21.sp,
-                            fontWeight = FontWeight.Bold
-                        )
-                        if (chapters.size > 6) {
-                            OutlinedButton(
-                                onClick = rememberDebouncedClick(onClick = onOpenFullChapters),
-                                shape = RoundedCornerShape(12.dp),
-                                border = BorderStroke(2.dp, EldeColors.Navy),
-                                colors = ButtonDefaults.outlinedButtonColors(
-                                    containerColor = Color.White,
-                                    contentColor = EldeColors.Navy
-                                )
-                            ) {
-                                Icon(
-                                    imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                                    contentDescription = null,
-                                    tint = EldeColors.Navy,
-                                    modifier = Modifier.size(20.dp)
-                                )
-                                Spacer(Modifier.width(6.dp))
-                                Text(
-                                    text = "Full List",
-                                    color = EldeColors.Navy,
-                                    fontSize = 15.sp,
-                                    fontWeight = FontWeight.Bold
-                                )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text(
+                                text = "Chapters (${chapters.size})",
+                                color = EldeColors.Navy,
+                                fontSize = 21.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                            if (chapters.size > 6) {
+                                OutlinedButton(
+                                    onClick = rememberDebouncedClick(onClick = onOpenFullChapters),
+                                    shape = RoundedCornerShape(12.dp),
+                                    border = BorderStroke(2.dp, EldeColors.Navy),
+                                    colors = ButtonDefaults.outlinedButtonColors(
+                                        containerColor = Color.White,
+                                        contentColor = EldeColors.Navy
+                                    )
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                        contentDescription = null,
+                                        tint = EldeColors.Navy,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Text(
+                                        text = "Full List",
+                                        color = EldeColors.Navy,
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold
+                                    )
+                                }
                             }
                         }
-                    }
 
-                    if (chapters.size <= 1) {
-                        Text(
-                            text = "This audio file does not have separate chapters saved inside it. Use \"Jump to Another Spot\" or \"Start Over\" above to move through the recording safely.",
-                            color = EldeColors.TextSecondary,
-                            fontSize = 17.sp,
-                            lineHeight = 24.sp
-                        )
-                    } else {
                         chapters.forEachIndexed { index, chapter ->
                             val isCurrent = index == playbackState.chapterIndex
                             val safeSelect = rememberDebouncedClick {

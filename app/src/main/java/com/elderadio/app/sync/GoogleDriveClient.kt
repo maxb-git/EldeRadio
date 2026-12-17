@@ -91,14 +91,33 @@ class GoogleDriveClient(
             allItems
         }
 
+    /**
+     * Downloads a Google Drive file cleanly with automatic HTTP Range resume if a partial `.tmp`
+     * file already exists from an interrupted download, reporting live progress via [onProgress].
+     */
     suspend fun downloadFile(
         fileId: String,
         apiKey: String,
-        destinationFile: File
-    ) = withContext(Dispatchers.IO) {
+        destinationFile: File,
+        expectedSizeBytes: Long = 0L,
+        onProgress: ((downloadedBytes: Long, totalBytes: Long) -> Unit)? = null
+    ): Unit = withContext(Dispatchers.IO) {
         destinationFile.parentFile?.mkdirs()
         val tempFile = File(destinationFile.parentFile, "${destinationFile.name}.tmp")
-        if (tempFile.exists()) tempFile.delete()
+
+        // If a leftover partial file is larger than expected, start fresh
+        if (tempFile.exists() && expectedSizeBytes > 0L && tempFile.length() > expectedSizeBytes) {
+            tempFile.delete()
+        }
+
+        // If temp file already has the exact expected bytes, just finalize it
+        if (tempFile.exists() && expectedSizeBytes > 0L && tempFile.length() == expectedSizeBytes) {
+            finalizeTempFile(tempFile, destinationFile)
+            onProgress?.invoke(expectedSizeBytes, expectedSizeBytes)
+            return@withContext
+        }
+
+        val existingPartialBytes = if (tempFile.exists()) tempFile.length() else 0L
 
         val url = "https://www.googleapis.com/drive/v3/files/$fileId".toHttpUrl().newBuilder()
             .addQueryParameter("alt", "media")
@@ -107,41 +126,74 @@ class GoogleDriveClient(
             .addQueryParameter("key", apiKey)
             .build()
 
-        val request = Request.Builder()
-            .url(url)
-            .get()
-            .build()
+        val reqBuilder = Request.Builder().url(url).get()
+        if (existingPartialBytes > 0L) {
+            reqBuilder.header("Range", "bytes=$existingPartialBytes-")
+        }
 
-        try {
-            okHttpClient.newCall(request).execute().use { response ->
-                if (!response.isSuccessful) {
-                    throw DriveApiException("Download failed (HTTP ${response.code}) for file $fileId")
-                }
-                val contentType = response.header("Content-Type").orEmpty().lowercase()
-                if (contentType.contains("text/html")) {
-                    throw DriveApiException("Google Drive returned a webpage instead of the audio file. Verify folder sharing permissions.")
-                }
-                val body = response.body ?: throw DriveApiException("Empty download response")
-                body.byteStream().use { input ->
-                    FileOutputStream(tempFile).use { output ->
-                        val buffer = ByteArray(64 * 1024)
-                        while (true) {
-                            val read = input.read(buffer)
-                            if (read < 0) break
-                            output.write(buffer, 0, read)
-                        }
-                        output.flush()
-                    }
-                }
-            }
-            if (destinationFile.exists()) destinationFile.delete()
-            if (!tempFile.renameTo(destinationFile)) {
-                tempFile.copyTo(destinationFile, overwrite = true)
+        okHttpClient.newCall(reqBuilder.build()).execute().use { response ->
+            if (response.code == 416) {
+                // Range not satisfiable (stale partial file) -> clear and retry cleanly from byte 0
                 tempFile.delete()
+                downloadFile(fileId, apiKey, destinationFile, expectedSizeBytes, onProgress)
+                return@withContext
             }
-        } catch (e: Exception) {
-            if (tempFile.exists()) tempFile.delete()
-            throw e
+
+            if (!response.isSuccessful) {
+                if (response.code in 400..499) {
+                    tempFile.delete()
+                }
+                throw DriveApiException("Download failed (HTTP ${response.code}) for file $fileId")
+            }
+
+            val contentType = response.header("Content-Type").orEmpty().lowercase()
+            if (contentType.contains("text/html")) {
+                tempFile.delete()
+                throw DriveApiException("Google Drive returned a webpage instead of the audio file. Verify folder sharing permissions.")
+            }
+
+            val isResumed = response.code == 206 && existingPartialBytes > 0L
+            val baseOffset = if (isResumed) existingPartialBytes else 0L
+            val body = response.body ?: throw DriveApiException("Empty download response")
+            val contentLength = body.contentLength()
+            val totalBytes = when {
+                expectedSizeBytes > 0L -> expectedSizeBytes
+                contentLength > 0L -> baseOffset + contentLength
+                else -> 0L
+            }
+
+            body.byteStream().use { input ->
+                FileOutputStream(tempFile, isResumed).use { output ->
+                    val buffer = ByteArray(64 * 1024)
+                    var downloaded = baseOffset
+                    var lastReportedBytes = downloaded
+                    onProgress?.invoke(downloaded, totalBytes)
+
+                    while (true) {
+                        val read = input.read(buffer)
+                        if (read < 0) break
+                        output.write(buffer, 0, read)
+                        downloaded += read
+                        // Report progress roughly every 256 KB to keep UI & notification responsive
+                        if (downloaded - lastReportedBytes >= 256 * 1024) {
+                            onProgress?.invoke(downloaded, totalBytes)
+                            lastReportedBytes = downloaded
+                        }
+                    }
+                    output.flush()
+                    onProgress?.invoke(downloaded, totalBytes)
+                }
+            }
+        }
+
+        finalizeTempFile(tempFile, destinationFile)
+    }
+
+    private fun finalizeTempFile(tempFile: File, destinationFile: File) {
+        if (destinationFile.exists()) destinationFile.delete()
+        if (!tempFile.renameTo(destinationFile)) {
+            tempFile.copyTo(destinationFile, overwrite = true)
+            tempFile.delete()
         }
     }
 
@@ -151,6 +203,7 @@ class GoogleDriveClient(
                 .connectTimeout(30, TimeUnit.SECONDS)
                 .readTimeout(120, TimeUnit.SECONDS)
                 .writeTimeout(60, TimeUnit.SECONDS)
+                .retryOnConnectionFailure(true)
                 .followRedirects(true)
                 .build()
         }

@@ -6,6 +6,7 @@ import com.elderadio.app.data.SettingsRepository
 import com.elderadio.app.data.SyncedFileEntity
 import com.elderadio.app.media.AudioMetadataExtractor
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -18,7 +19,8 @@ data class SyncProgress(
     val isSyncing: Boolean = false,
     val statusMessage: String = "",
     val filesCompleted: Int = 0,
-    val filesTotal: Int = 0
+    val filesTotal: Int = 0,
+    val currentFilePercent: Int = -1
 )
 
 data class SyncResult(
@@ -169,9 +171,18 @@ class BookSyncEngine(
                                 isSyncing = true,
                                 statusMessage = "Downloading ${item.name}...",
                                 filesCompleted = downloadedCount,
+                                filesTotal = filesNeedingDownload,
+                                currentFilePercent = 0
+                            )
+                            downloadWithRetries(
+                                fileId = item.id,
+                                apiKey = settings.driveApiKey,
+                                destinationFile = destFile,
+                                expectedSizeBytes = item.sizeBytes,
+                                displayName = item.name,
+                                filesCompleted = downloadedCount,
                                 filesTotal = filesNeedingDownload
                             )
-                            driveClient.downloadFile(item.id, settings.driveApiKey, destFile)
                             bookDao.upsertSyncedFile(
                                 SyncedFileEntity(
                                     driveFileId = item.id,
@@ -274,6 +285,62 @@ class BookSyncEngine(
                 SyncResult(success = false, summary = msg)
             } finally {
                 _progress.value = SyncProgress(isSyncing = false)
+            }
+        }
+    }
+
+    private suspend fun downloadWithRetries(
+        fileId: String,
+        apiKey: String,
+        destinationFile: File,
+        expectedSizeBytes: Long,
+        displayName: String,
+        filesCompleted: Int,
+        filesTotal: Int
+    ) {
+        var attempt = 0
+        val maxAttempts = 3
+        while (true) {
+            attempt++
+            try {
+                driveClient.downloadFile(
+                    fileId = fileId,
+                    apiKey = apiKey,
+                    destinationFile = destinationFile,
+                    expectedSizeBytes = expectedSizeBytes,
+                    onProgress = { downloaded, total ->
+                        val pct = if (total > 0L) {
+                            ((downloaded * 100L) / total).toInt().coerceIn(0, 100)
+                        } else {
+                            -1
+                        }
+                        val statusText = if (pct >= 0) {
+                            "Downloading $displayName ($pct%)"
+                        } else {
+                            "Downloading $displayName..."
+                        }
+                        _progress.value = SyncProgress(
+                            isSyncing = true,
+                            statusMessage = statusText,
+                            filesCompleted = filesCompleted,
+                            filesTotal = filesTotal,
+                            currentFilePercent = pct
+                        )
+                    }
+                )
+                return
+            } catch (e: DriveApiException) {
+                throw e
+            } catch (e: Exception) {
+                if (attempt >= maxAttempts) throw e
+                _progress.value = SyncProgress(
+                    isSyncing = true,
+                    statusMessage = "Connection interrupted — resuming $displayName...",
+                    filesCompleted = filesCompleted,
+                    filesTotal = filesTotal,
+                    currentFilePercent = _progress.value.currentFilePercent
+                )
+                delay(attempt * 2_000L)
             }
         }
     }

@@ -83,10 +83,8 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
     fun clearPlaybackError() = app.playerController.clearError()
 
     fun syncNow() {
-        viewModelScope.launch {
-            app.syncEngine.syncNow(activePlayingBookId = app.playerController.activePlayingBookId())
-            app.gitHubUpdater.checkAndDownloadUpdate()
-        }
+        // Run inside WorkManager Foreground dataSync service so downloads keep going if screen locks!
+        DailySyncWorker.enqueueImmediateSync(app)
     }
 
     fun rescanChapters() {
