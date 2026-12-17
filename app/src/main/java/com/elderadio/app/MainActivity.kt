@@ -15,6 +15,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.core.content.ContextCompat
+import androidx.core.view.WindowCompat
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.viewModelScope
@@ -69,7 +70,11 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
     fun togglePlayPause() = app.playerController.togglePlayPause()
     fun skipBackward() = app.playerController.skipBackward(30)
     fun skipForward() = app.playerController.skipForward(30)
+    fun jumpToOverallPosition(targetMs: Long) = app.playerController.jumpToOverallPosition(targetMs)
+    fun restartCurrentChapter() = app.playerController.restartCurrentChapter()
     fun selectChapter(index: Int) = app.playerController.selectChapter(index, autoPlay = true)
+    fun undoLastJump() = app.playerController.undoLastJump()
+    fun dismissUndoSpot() = app.playerController.dismissUndoSpot()
     fun resetSleepTimer() = app.playerController.resetSleepTimer()
     fun clearPlaybackError() = app.playerController.clearError()
 
@@ -77,6 +82,12 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
         viewModelScope.launch {
             app.syncEngine.syncNow(activePlayingBookId = app.playerController.activePlayingBookId())
             app.gitHubUpdater.checkAndDownloadUpdate()
+        }
+    }
+
+    fun rescanChapters() {
+        viewModelScope.launch {
+            app.syncEngine.rescanLocalBooks()
         }
     }
 
@@ -137,6 +148,11 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        // Ensure crisp white status bar icons over our dark navy header and dark nav icons over warm ivory
+        val insetsController = WindowCompat.getInsetsController(window, window.decorView)
+        insetsController.isAppearanceLightStatusBars = false
+        insetsController.isAppearanceLightNavigationBars = true
 
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
             val granted = ContextCompat.checkSelfPermission(
@@ -201,11 +217,17 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
         AppScreen.PLAYER -> {
             PlayerScreen(
                 playbackState = playbackState,
+                chapters = activeBookWithChapters?.sortedChapters.orEmpty(),
                 onBackToLibrary = { currentScreen = AppScreen.LIBRARY },
                 onTogglePlayPause = { vm.togglePlayPause() },
                 onSkipBackward = { vm.skipBackward() },
                 onSkipForward = { vm.skipForward() },
-                onOpenChapters = { currentScreen = AppScreen.CHAPTERS },
+                onJumpToOverallPosition = { targetMs -> vm.jumpToOverallPosition(targetMs) },
+                onRestartChapter = { vm.restartCurrentChapter() },
+                onSelectChapter = { idx -> vm.selectChapter(idx) },
+                onUndoLastJump = { vm.undoLastJump() },
+                onDismissUndo = { vm.dismissUndoSpot() },
+                onOpenFullChapters = { currentScreen = AppScreen.CHAPTERS },
                 onResetSleepTimer = { vm.resetSleepTimer() },
                 onDismissError = { vm.clearPlaybackError() }
             )
@@ -235,6 +257,7 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
                 onSaveSleepTimer = { e, s, end, dur -> vm.saveSleepTimer(e, s, end, dur) },
                 onSaveGitHubConfig = { r, t -> vm.saveGitHubConfig(r, t) },
                 onTriggerSyncNow = { vm.syncNow() },
+                onRescanChapters = { vm.rescanChapters() },
                 onCheckUpdateNow = { vm.checkUpdateNow() },
                 onInstallUpdate = { vm.installPendingUpdate() },
                 onBack = { currentScreen = AppScreen.LIBRARY }

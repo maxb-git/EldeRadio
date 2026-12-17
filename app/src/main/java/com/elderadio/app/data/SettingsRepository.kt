@@ -34,7 +34,8 @@ data class CaregiverSettings(
     val pendingUpdateVersionName: String = "",
     val pendingUpdateVersionCode: Int = 0,
     val pendingUpdateApkPath: String = "",
-    val pendingUpdateReleaseNotes: String = ""
+    val pendingUpdateReleaseNotes: String = "",
+    val lastIndexedParserVersion: Int = 0
 ) {
     val isDriveConfigured: Boolean
         get() = driveFolderId.isNotBlank() && driveApiKey.isNotBlank()
@@ -63,6 +64,7 @@ class SettingsRepository(private val context: Context) {
         val PENDING_UPDATE_VERSION_CODE = intPreferencesKey("pending_update_version_code")
         val PENDING_UPDATE_APK_PATH = stringPreferencesKey("pending_update_apk_path")
         val PENDING_UPDATE_RELEASE_NOTES = stringPreferencesKey("pending_update_release_notes")
+        val LAST_INDEXED_PARSER_VERSION = intPreferencesKey("last_indexed_parser_version")
     }
 
     val settingsFlow: Flow<CaregiverSettings> = context.dataStore.data.map { prefs ->
@@ -82,7 +84,8 @@ class SettingsRepository(private val context: Context) {
             pendingUpdateVersionName = prefs[Keys.PENDING_UPDATE_VERSION_NAME] ?: "",
             pendingUpdateVersionCode = prefs[Keys.PENDING_UPDATE_VERSION_CODE] ?: 0,
             pendingUpdateApkPath = prefs[Keys.PENDING_UPDATE_APK_PATH] ?: "",
-            pendingUpdateReleaseNotes = prefs[Keys.PENDING_UPDATE_RELEASE_NOTES] ?: ""
+            pendingUpdateReleaseNotes = prefs[Keys.PENDING_UPDATE_RELEASE_NOTES] ?: "",
+            lastIndexedParserVersion = prefs[Keys.LAST_INDEXED_PARSER_VERSION] ?: 0
         )
     }
 
@@ -153,7 +156,14 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun setLastIndexedParserVersion(version: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.LAST_INDEXED_PARSER_VERSION] = version
+        }
+    }
+
     companion object {
+        const val CURRENT_CHAPTER_PARSER_VERSION = 2
         /**
          * Accepts either a raw Google Drive folder ID or a full Google Drive folder URL
          * (e.g. https://drive.google.com/drive/folders/1AbC...xyz?usp=sharing).

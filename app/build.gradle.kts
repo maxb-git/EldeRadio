@@ -43,8 +43,8 @@ android {
         applicationId = "com.elderadio.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = propOrEnv("ELDERADIO_VERSION_CODE", "10000").toIntOrNull() ?: 10000
-        versionName = propOrEnv("ELDERADIO_VERSION_NAME", "1.0.0")
+        versionCode = propOrEnv("ELDERADIO_VERSION_CODE", "10100").toIntOrNull() ?: 10100
+        versionName = propOrEnv("ELDERADIO_VERSION_NAME", "1.1.0")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 

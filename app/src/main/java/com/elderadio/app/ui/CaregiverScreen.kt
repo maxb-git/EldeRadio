@@ -25,6 +25,7 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -78,6 +79,7 @@ fun CaregiverScreen(
     onSaveSleepTimer: (enabled: Boolean, startMin: Int, endMin: Int, durationMin: Int) -> Unit,
     onSaveGitHubConfig: (repo: String, token: String) -> Unit,
     onTriggerSyncNow: () -> Unit,
+    onRescanChapters: () -> Unit,
     onCheckUpdateNow: () -> Unit,
     onInstallUpdate: () -> Unit,
     onBack: () -> Unit
@@ -100,7 +102,6 @@ fun CaregiverScreen(
     var savedBanner by remember { mutableStateOf("") }
     var canInstallUnknownApps by remember { mutableStateOf(ApkInstaller.canRequestPackageInstalls(context)) }
 
-    // Refresh install permission status whenever returning from Android Settings
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) {
         canInstallUnknownApps = ApkInstaller.canRequestPackageInstalls(context)
     }
@@ -117,6 +118,10 @@ fun CaregiverScreen(
             SimpleDateFormat("MMM d, h:mm a", Locale.getDefault()).format(Date(settings.lastSyncTimestampMs))
         }
     }
+
+    val inputColors = eldeTextFieldColors()
+    val chipColors = eldeChipColors()
+    val switchColors = eldeSwitchColors()
 
     Column(
         modifier = Modifier
@@ -140,14 +145,14 @@ fun CaregiverScreen(
                     onClick = onBack,
                     shape = RoundedCornerShape(14.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White.copy(alpha = 0.16f),
+                        containerColor = Color.White.copy(alpha = 0.2f),
                         contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(horizontal = 14.dp, vertical = 10.dp)
                 ) {
-                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null)
+                    Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = null, tint = Color.White)
                     Spacer(Modifier.width(8.dp))
-                    Text("Done", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                    Text("Done", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
                 }
                 Spacer(Modifier.width(14.dp))
                 Text(
@@ -169,6 +174,7 @@ fun CaregiverScreen(
             if (savedBanner.isNotBlank()) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = EldeColors.NavyLight),
+                    border = BorderStroke(1.5.dp, EldeColors.Navy),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -178,7 +184,7 @@ fun CaregiverScreen(
                     ) {
                         Icon(Icons.Rounded.Check, contentDescription = null, tint = EldeColors.PlayGreen)
                         Spacer(Modifier.width(8.dp))
-                        Text(savedBanner, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = EldeColors.Navy)
+                        Text(savedBanner, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = EldeColors.TextPrimary)
                     }
                 }
             }
@@ -187,7 +193,7 @@ fun CaregiverScreen(
             SectionCard(title = "1. Google Drive Sync (Zero-Login)") {
                 Text(
                     text = "Share your Drive audiobooks folder as \"Anyone with the link -> Viewer\" and paste either the folder URL or Folder ID below.",
-                    fontSize = 14.sp,
+                    fontSize = 15.sp,
                     color = EldeColors.TextSecondary
                 )
                 OutlinedTextField(
@@ -195,6 +201,7 @@ fun CaregiverScreen(
                     onValueChange = { folderId = it },
                     label = { Text("Google Drive Folder URL or ID") },
                     singleLine = true,
+                    colors = inputColors,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -202,6 +209,7 @@ fun CaregiverScreen(
                     onValueChange = { apiKey = it },
                     label = { Text("Google Cloud Drive API Key") },
                     singleLine = true,
+                    colors = inputColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -209,6 +217,7 @@ fun CaregiverScreen(
                     title = "Daily sync on Wi-Fi only",
                     subtitle = "Saves mobile data for large audiobooks",
                     checked = wifiOnly,
+                    switchColors = switchColors,
                     onCheckedChange = {
                         wifiOnly = it
                         onSaveSyncPrefs(wifiOnly, deleteRemoved)
@@ -218,6 +227,7 @@ fun CaregiverScreen(
                     title = "Delete books removed from Drive",
                     subtitle = "Frees up phone storage automatically",
                     checked = deleteRemoved,
+                    switchColors = switchColors,
                     onCheckedChange = {
                         deleteRemoved = it
                         onSaveSyncPrefs(wifiOnly, deleteRemoved)
@@ -234,10 +244,13 @@ fun CaregiverScreen(
                             onSaveSyncPrefs(wifiOnly, deleteRemoved)
                             savedBanner = "Google Drive settings saved."
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = EldeColors.Navy),
-                        modifier = Modifier.weight(1f).height(52.dp)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EldeColors.Navy,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.weight(1f).height(54.dp)
                     ) {
-                        Text("Save Drive", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Save Drive", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = {
@@ -245,13 +258,45 @@ fun CaregiverScreen(
                             onTriggerSyncNow()
                         },
                         enabled = !syncProgress.isSyncing,
-                        colors = ButtonDefaults.buttonColors(containerColor = EldeColors.PlayGreen),
-                        modifier = Modifier.weight(1f).height(52.dp)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EldeColors.PlayGreen,
+                            contentColor = Color.White,
+                            disabledContainerColor = EldeColors.DisabledBg,
+                            disabledContentColor = EldeColors.DisabledText
+                        ),
+                        modifier = Modifier.weight(1f).height(54.dp)
                     ) {
-                        Icon(Icons.Rounded.CloudSync, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Rounded.CloudSync,
+                            contentDescription = null,
+                            tint = if (!syncProgress.isSyncing) Color.White else EldeColors.DisabledText,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (syncProgress.isSyncing) "Syncing..." else "Sync Now", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (syncProgress.isSyncing) "Syncing..." else "Sync Now",
+                            color = if (!syncProgress.isSyncing) Color.White else EldeColors.DisabledText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
+                }
+
+                OutlinedButton(
+                    onClick = {
+                        onRescanChapters()
+                        savedBanner = "Re-scanning chapters for downloaded books..."
+                    },
+                    border = BorderStroke(2.dp, EldeColors.Navy),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.White,
+                        contentColor = EldeColors.Navy
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(50.dp)
+                ) {
+                    Icon(Icons.Rounded.Refresh, contentDescription = null, tint = EldeColors.Navy, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Re-scan Chapters in Downloaded Books", color = EldeColors.Navy, fontSize = 15.sp, fontWeight = FontWeight.Bold)
                 }
 
                 Text(
@@ -275,6 +320,7 @@ fun CaregiverScreen(
                     title = "Enable automatic night sleep timer",
                     subtitle = "Automatically stops playback during night hours",
                     checked = sleepEnabled,
+                    switchColors = switchColors,
                     onCheckedChange = { sleepEnabled = it }
                 )
 
@@ -298,13 +344,22 @@ fun CaregiverScreen(
                 val presets = listOf(5, 10, 15, 20, 30, 45, 60)
                 FlowRow(
                     horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     presets.forEach { mins ->
+                        val selected = sleepDurationMin == mins
                         FilterChip(
-                            selected = sleepDurationMin == mins,
+                            selected = selected,
                             onClick = { sleepDurationMin = mins },
-                            label = { Text("$mins min", fontSize = 15.sp, fontWeight = FontWeight.SemiBold) }
+                            colors = chipColors,
+                            label = {
+                                Text(
+                                    text = "$mins min",
+                                    color = if (selected) Color.White else EldeColors.TextPrimary,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         )
                     }
                 }
@@ -314,10 +369,13 @@ fun CaregiverScreen(
                         onSaveSleepTimer(sleepEnabled, sleepStartMin, sleepEndMin, sleepDurationMin)
                         savedBanner = "Sleep timer saved (${SleepTimerSchedule.formatMinutesOfDay(sleepStartMin)} - ${SleepTimerSchedule.formatMinutesOfDay(sleepEndMin)}, $sleepDurationMin min)."
                     },
-                    colors = ButtonDefaults.buttonColors(containerColor = EldeColors.Navy),
-                    modifier = Modifier.fillMaxWidth().height(52.dp)
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EldeColors.Navy,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(54.dp)
                 ) {
-                    Text("Save Sleep Timer", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("Save Sleep Timer", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                 }
             }
 
@@ -326,15 +384,15 @@ fun CaregiverScreen(
                 Text(
                     text = "Installed version: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
                     fontSize = 15.sp,
-                    fontWeight = FontWeight.SemiBold,
+                    fontWeight = FontWeight.Bold,
                     color = EldeColors.Navy
                 )
 
-                // Unknown Apps Install permission checker (toggle once in person!)
                 Card(
                     colors = CardDefaults.cardColors(
                         containerColor = if (canInstallUnknownApps) EldeColors.NavyLight else EldeColors.UpdateBg
                     ),
+                    border = BorderStroke(1.5.dp, if (canInstallUnknownApps) EldeColors.Navy else EldeColors.UpdateButton),
                     shape = RoundedCornerShape(12.dp),
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -363,9 +421,18 @@ fun CaregiverScreen(
                         if (!canInstallUnknownApps) {
                             OutlinedButton(
                                 onClick = { ApkInstaller.openUnknownSourcesSettings(context) },
+                                border = BorderStroke(2.dp, EldeColors.UpdateButton),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color.White,
+                                    contentColor = EldeColors.UpdateText
+                                ),
                                 modifier = Modifier.fillMaxWidth()
                             ) {
-                                Text("Open Android Permission Setting")
+                                Text(
+                                    text = "Open Android Permission Setting",
+                                    color = EldeColors.UpdateText,
+                                    fontWeight = FontWeight.Bold
+                                )
                             }
                         }
                     }
@@ -376,6 +443,7 @@ fun CaregiverScreen(
                     onValueChange = { githubRepo = it },
                     label = { Text("GitHub Repo (owner/repo)") },
                     singleLine = true,
+                    colors = inputColors,
                     modifier = Modifier.fillMaxWidth()
                 )
                 OutlinedTextField(
@@ -383,6 +451,7 @@ fun CaregiverScreen(
                     onValueChange = { githubToken = it },
                     label = { Text("GitHub Token (leave blank for Public repo)") },
                     singleLine = true,
+                    colors = inputColors,
                     modifier = Modifier.fillMaxWidth()
                 )
 
@@ -395,10 +464,13 @@ fun CaregiverScreen(
                             onSaveGitHubConfig(githubRepo, githubToken)
                             savedBanner = "GitHub updater settings saved."
                         },
-                        colors = ButtonDefaults.buttonColors(containerColor = EldeColors.Navy),
-                        modifier = Modifier.weight(1f).height(52.dp)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EldeColors.Navy,
+                            contentColor = Color.White
+                        ),
+                        modifier = Modifier.weight(1f).height(54.dp)
                     ) {
-                        Text("Save GitHub", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Save GitHub", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = {
@@ -406,12 +478,27 @@ fun CaregiverScreen(
                             onCheckUpdateNow()
                         },
                         enabled = !isCheckingUpdate,
-                        colors = ButtonDefaults.buttonColors(containerColor = EldeColors.PlayGreen),
-                        modifier = Modifier.weight(1f).height(52.dp)
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EldeColors.PlayGreen,
+                            contentColor = Color.White,
+                            disabledContainerColor = EldeColors.DisabledBg,
+                            disabledContentColor = EldeColors.DisabledText
+                        ),
+                        modifier = Modifier.weight(1f).height(54.dp)
                     ) {
-                        Icon(Icons.Rounded.SystemUpdate, contentDescription = null, modifier = Modifier.size(20.dp))
+                        Icon(
+                            Icons.Rounded.SystemUpdate,
+                            contentDescription = null,
+                            tint = if (!isCheckingUpdate) Color.White else EldeColors.DisabledText,
+                            modifier = Modifier.size(20.dp)
+                        )
                         Spacer(Modifier.width(6.dp))
-                        Text(if (isCheckingUpdate) "Checking..." else "Check Now", fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(
+                            text = if (isCheckingUpdate) "Checking..." else "Check Now",
+                            color = if (!isCheckingUpdate) Color.White else EldeColors.DisabledText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
                     }
                 }
 
@@ -427,11 +514,15 @@ fun CaregiverScreen(
                 if (settings.hasPendingUpdate && File(settings.pendingUpdateApkPath).exists()) {
                     Button(
                         onClick = onInstallUpdate,
-                        colors = ButtonDefaults.buttonColors(containerColor = EldeColors.UpdateButton),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EldeColors.UpdateButton,
+                            contentColor = Color.White
+                        ),
                         modifier = Modifier.fillMaxWidth().height(54.dp)
                     ) {
                         Text(
                             text = "Install Downloaded Update (v${settings.pendingUpdateVersionName})",
+                            color = Color.White,
                             fontSize = 16.sp,
                             fontWeight = FontWeight.Bold
                         )
@@ -451,7 +542,7 @@ private fun SectionCard(
 ) {
     Card(
         colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
-        border = BorderStroke(1.5.dp, EldeColors.CardBorder),
+        border = BorderStroke(2.dp, EldeColors.CardBorder),
         shape = RoundedCornerShape(18.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
@@ -475,6 +566,7 @@ private fun ToggleRow(
     title: String,
     subtitle: String,
     checked: Boolean,
+    switchColors: androidx.compose.material3.SwitchColors,
     onCheckedChange: (Boolean) -> Unit
 ) {
     Row(
@@ -484,9 +576,9 @@ private fun ToggleRow(
     ) {
         Column(modifier = Modifier.weight(1f).padding(end = 12.dp)) {
             Text(title, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = EldeColors.TextPrimary)
-            Text(subtitle, fontSize = 13.sp, color = EldeColors.TextSecondary)
+            Text(subtitle, fontSize = 14.sp, color = EldeColors.TextSecondary)
         }
-        Switch(checked = checked, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, onCheckedChange = onCheckedChange, colors = switchColors)
     }
 }
 
@@ -504,7 +596,7 @@ private fun TimeStepperRow(
         Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, color = EldeColors.TextPrimary)
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = { onChange(Math.floorMod(minutesOfDay - 30, 24 * 60)) }) {
-                Icon(Icons.Rounded.Remove, contentDescription = "30 minutes earlier")
+                Icon(Icons.Rounded.Remove, contentDescription = "30 minutes earlier", tint = EldeColors.Navy)
             }
             Text(
                 text = SleepTimerSchedule.formatMinutesOfDay(minutesOfDay),
@@ -514,7 +606,7 @@ private fun TimeStepperRow(
                 modifier = Modifier.padding(horizontal = 8.dp)
             )
             IconButton(onClick = { onChange(Math.floorMod(minutesOfDay + 30, 24 * 60)) }) {
-                Icon(Icons.Rounded.Add, contentDescription = "30 minutes later")
+                Icon(Icons.Rounded.Add, contentDescription = "30 minutes later", tint = EldeColors.Navy)
             }
         }
     }

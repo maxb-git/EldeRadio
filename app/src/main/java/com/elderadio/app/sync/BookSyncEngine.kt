@@ -260,6 +260,7 @@ class BookSyncEngine(
                 }
 
                 settingsRepository.recordSyncResult(System.currentTimeMillis(), summary)
+                settingsRepository.setLastIndexedParserVersion(SettingsRepository.CURRENT_CHAPTER_PARSER_VERSION)
                 SyncResult(
                     success = true,
                     booksSynced = syncedBookCount,
@@ -274,6 +275,61 @@ class BookSyncEngine(
             } finally {
                 _progress.value = SyncProgress(isSyncing = false)
             }
+        }
+    }
+
+    /**
+     * Re-parses chapters and metadata for all already-downloaded books without
+     * re-downloading anything from Google Drive, preserving exact playback positions.
+     */
+    suspend fun rescanLocalBooks(): Int = syncMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val allBooks = bookDao.getAllBooks()
+            var rescanned = 0
+            for (existing in allBooks) {
+                val bookDir = File(existing.localDirectoryPath)
+                if (!bookDir.exists() || !bookDir.isDirectory) continue
+                val audioFiles = bookDir.listFiles()
+                    ?.filter { it.isFile && AudioMetadataExtractor.isAudioFile(it.name) }
+                    .orEmpty()
+                if (audioFiles.isEmpty()) continue
+
+                val existingWithChapters = bookDao.getBookWithChapters(existing.id)
+                val previousOverallMs = existingWithChapters?.overallPositionMs() ?: existing.positionInChapterMs
+
+                val (updatedBook, updatedChapters) = if (!existing.isMultiFile && audioFiles.size == 1) {
+                    AudioMetadataExtractor.extractSingleFileBook(
+                        bookId = existing.id,
+                        audioFile = audioFiles.first(),
+                        bookDirectory = bookDir,
+                        driveModifiedTime = existing.driveModifiedTime,
+                        existingBook = existing
+                    )
+                } else {
+                    AudioMetadataExtractor.extractFolderBook(
+                        bookId = existing.id,
+                        folderDisplayName = existing.title,
+                        audioFiles = audioFiles,
+                        bookDirectory = bookDir,
+                        driveModifiedTime = existing.driveModifiedTime,
+                        existingBook = existing
+                    )
+                }
+
+                // Remap previous absolute position to the newly parsed chapter list
+                val remappedBook = if (!updatedBook.isMultiFile && updatedChapters.isNotEmpty()) {
+                    val newIdx = updatedChapters.indexOfLast { it.startMs <= previousOverallMs }.coerceAtLeast(0)
+                    val relPos = (previousOverallMs - updatedChapters[newIdx].startMs).coerceAtLeast(0L)
+                    updatedBook.copy(currentChapterIndex = newIdx, positionInChapterMs = relPos)
+                } else {
+                    updatedBook
+                }
+
+                bookDao.upsertBookAndChapters(remappedBook, updatedChapters)
+                rescanned++
+            }
+            settingsRepository.setLastIndexedParserVersion(SettingsRepository.CURRENT_CHAPTER_PARSER_VERSION)
+            rescanned
         }
     }
 }

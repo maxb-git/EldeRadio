@@ -48,6 +48,9 @@ class EldeRadioApplication : Application() {
 
         appScope.launch {
             val settings = settingsRepository.getSettings()
+            if (settings.lastIndexedParserVersion < SettingsRepository.CURRENT_CHAPTER_PARSER_VERSION) {
+                syncEngine.rescanLocalBooks()
+            }
             DailySyncWorker.scheduleDailySync(this@EldeRadioApplication, settings.wifiOnlySync)
 
             // If it has been more than 24 hours since the last sync, kick off a background sync politely

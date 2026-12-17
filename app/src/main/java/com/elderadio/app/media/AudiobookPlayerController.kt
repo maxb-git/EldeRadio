@@ -35,16 +35,20 @@ data class PlaybackState(
     val bookTitle: String = "",
     val bookAuthor: String = "",
     val coverImagePath: String? = null,
+    val isMultiFile: Boolean = false,
     val chapterIndex: Int = 0,
     val chapterTitle: String = "",
     val chapterCount: Int = 0,
     val positionInChapterMs: Long = 0L,
     val chapterDurationMs: Long = 0L,
+    val overallPositionMs: Long = 0L,
+    val totalBookDurationMs: Long = 0L,
     val isPlaying: Boolean = false,
     val isBuffering: Boolean = false,
     val sleepTimerActive: Boolean = false,
     val sleepTimerRemainingMs: Long = 0L,
     val sleepDurationMinutes: Int = 10,
+    val previousSpotBeforeJump: SavedSpot? = null,
     val errorMessage: String? = null
 )
 
@@ -63,6 +67,7 @@ class AudiobookPlayerController(
     private var sleepTimerEndElapsedMs: Long = 0L
     private var lastPauseEpochMs: Long = 0L
     private var lastPersistedElapsedMs: Long = 0L
+    private var previousSpotBeforeJump: SavedSpot? = null
     private var tickerJob: Job? = null
 
     private val _state = MutableStateFlow(PlaybackState())
@@ -103,7 +108,6 @@ class AudiobookPlayerController(
                 armSleepTimerIfInNightWindow(forceReset = false)
             } else {
                 lastPauseEpochMs = System.currentTimeMillis()
-                // Cancel active sleep timer when manually paused; next Play arms fresh timer
                 cancelSleepTimer(restoreVolume = true)
                 scope.launch { persistCurrentPosition(isFinished = false) }
             }
@@ -144,8 +148,12 @@ class AudiobookPlayerController(
                 return@launch
             }
 
-            // If this book is already loaded in the player, just keep its live state
-            if (currentBook?.book?.id == bookId && mediaController?.mediaItemCount ?: 0 > 0) {
+            // If this book is already loaded and chapters haven't changed, keep live state
+            if (currentBook?.book?.id == bookId &&
+                currentBook?.chapters?.size == chapters.size &&
+                (mediaController?.mediaItemCount ?: 0) > 0
+            ) {
+                currentBook = loaded
                 if (autoPlay && mediaController?.isPlaying == false) {
                     playInternal()
                 }
@@ -153,9 +161,9 @@ class AudiobookPlayerController(
                 return@launch
             }
 
-            // Persist previous book's position before switching
-            if (currentBook != null) {
+            if (currentBook != null && currentBook?.book?.id != bookId) {
                 persistCurrentPosition(isFinished = false)
+                previousSpotBeforeJump = null
             }
 
             val controller = ensureController()
@@ -214,18 +222,30 @@ class AudiobookPlayerController(
             controller.prepare()
 
             val currentCh = chapters[safeChapterIdx]
+            val totalDur = BookProgressLocator.effectiveTotalDurationMs(chapters, loaded.book.totalDurationMs)
+            val overallPos = BookProgressLocator.computeOverallPositionMs(
+                chapters = chapters,
+                isMultiFile = loaded.book.isMultiFile,
+                chapterIndex = safeChapterIdx,
+                positionInChapterMs = savedPosInChapter
+            )
+
             _state.value = PlaybackState(
                 bookId = loaded.book.id,
                 bookTitle = loaded.book.title,
                 bookAuthor = loaded.book.author,
                 coverImagePath = loaded.book.coverImagePath,
+                isMultiFile = loaded.book.isMultiFile,
                 chapterIndex = safeChapterIdx,
                 chapterTitle = currentCh.title,
                 chapterCount = chapters.size,
                 positionInChapterMs = savedPosInChapter,
                 chapterDurationMs = currentCh.durationMs,
+                overallPositionMs = overallPos,
+                totalBookDurationMs = totalDur,
                 isPlaying = false,
-                sleepDurationMinutes = currentSettings.sleepDurationMinutes
+                sleepDurationMinutes = currentSettings.sleepDurationMinutes,
+                previousSpotBeforeJump = previousSpotBeforeJump?.takeIf { it.bookId == loaded.book.id }
             )
 
             if (autoPlay) {
@@ -247,7 +267,6 @@ class AudiobookPlayerController(
 
     private suspend fun playInternal() {
         val controller = ensureController()
-        // Gentle 3-second rewind if paused for more than 1 minute so she remembers the context
         val now = System.currentTimeMillis()
         if (lastPauseEpochMs > 0L && (now - lastPauseEpochMs) > 60_000L && controller.currentPosition > 3_000L) {
             controller.seekTo((controller.currentPosition - 3_000L).coerceAtLeast(0L))
@@ -270,7 +289,6 @@ class AudiobookPlayerController(
             if (curPos >= deltaMs || !book.book.isMultiFile) {
                 controller.seekTo((curPos - deltaMs).coerceAtLeast(0L))
             } else {
-                // Multi-file: step into previous chapter if near start
                 val prevIndex = controller.currentMediaItemIndex - 1
                 if (prevIndex >= 0) {
                     val prevDuration = book.sortedChapters.getOrNull(prevIndex)?.durationMs ?: 0L
@@ -309,6 +327,65 @@ class AudiobookPlayerController(
         }
     }
 
+    /**
+     * Jumps to any absolute timestamp within the entire book (0..totalBookDurationMs),
+     * saving the previous spot so she can return to it with one tap if needed.
+     */
+    fun jumpToOverallPosition(targetOverallMs: Long) {
+        scope.launch {
+            val controller = ensureController()
+            val book = currentBook ?: return@launch
+            val chapters = book.sortedChapters
+            if (chapters.isEmpty()) return@launch
+
+            recordSpotBeforeJump(book, controller)
+
+            val totalDur = resolveEffectiveTotalDuration(book, controller)
+            val target = BookProgressLocator.resolveOverallPosition(
+                chapters = chapters,
+                isMultiFile = book.book.isMultiFile,
+                storedBookDurationMs = totalDur,
+                targetOverallMs = targetOverallMs
+            )
+
+            if (book.book.isMultiFile) {
+                controller.seekTo(target.chapterIndex, target.positionInChapterMs)
+            } else {
+                controller.seekTo(0, target.overallPositionMs)
+            }
+            refreshStateFromPlayer()
+            persistCurrentPosition(isFinished = false)
+        }
+    }
+
+    fun restartCurrentChapter() {
+        scope.launch {
+            val controller = ensureController()
+            val book = currentBook ?: return@launch
+            val chapters = book.sortedChapters
+            if (chapters.isEmpty()) return@launch
+
+            recordSpotBeforeJump(book, controller)
+            val (chapterIdx, _) = resolveCurrentChapter(book, controller)
+            val target = chapters[chapterIdx]
+            if (book.book.isMultiFile) {
+                controller.seekTo(chapterIdx, 0L)
+            } else {
+                controller.seekTo(0, target.startMs)
+            }
+            refreshStateFromPlayer()
+            persistCurrentPosition(isFinished = false)
+        }
+    }
+
+    fun nextChapter(autoPlay: Boolean = false) {
+        val currentIdx = _state.value.chapterIndex
+        val count = _state.value.chapterCount
+        if (currentIdx + 1 < count) {
+            selectChapter(currentIdx + 1, autoPlay = autoPlay)
+        }
+    }
+
     fun selectChapter(chapterIndex: Int, autoPlay: Boolean = true) {
         scope.launch {
             val controller = ensureController()
@@ -316,6 +393,8 @@ class AudiobookPlayerController(
             val chapters = book.sortedChapters
             val safeIdx = chapterIndex.coerceIn(0, (chapters.size - 1).coerceAtLeast(0))
             val target = chapters.getOrNull(safeIdx) ?: return@launch
+
+            recordSpotBeforeJump(book, controller)
 
             if (book.book.isMultiFile) {
                 controller.seekTo(safeIdx, 0L)
@@ -330,6 +409,36 @@ class AudiobookPlayerController(
         }
     }
 
+    /**
+     * Restores the exact spot she was listening to before her last progress or chapter jump.
+     */
+    fun undoLastJump() {
+        scope.launch {
+            val saved = previousSpotBeforeJump ?: return@launch
+            val controller = ensureController()
+            val book = currentBook ?: return@launch
+            if (book.book.id != saved.bookId) {
+                previousSpotBeforeJump = null
+                refreshStateFromPlayer()
+                return@launch
+            }
+
+            if (book.book.isMultiFile) {
+                controller.seekTo(saved.chapterIndex, saved.positionInChapterMs)
+            } else {
+                controller.seekTo(0, saved.overallPositionMs)
+            }
+            previousSpotBeforeJump = null
+            refreshStateFromPlayer()
+            persistCurrentPosition(isFinished = false)
+        }
+    }
+
+    fun dismissUndoSpot() {
+        previousSpotBeforeJump = null
+        refreshStateFromPlayer()
+    }
+
     fun resetSleepTimer() {
         if (!currentSettings.sleepTimerEnabled) return
         val durationMs = currentSettings.sleepDurationMinutes.coerceAtLeast(1) * 60_000L
@@ -340,6 +449,25 @@ class AudiobookPlayerController(
 
     fun clearError() {
         _state.update { it.copy(errorMessage = null) }
+    }
+
+    private fun recordSpotBeforeJump(book: BookWithChapters, controller: MediaController) {
+        val chapters = book.sortedChapters
+        if (chapters.isEmpty()) return
+        val (chIdx, posInCh) = resolveCurrentChapter(book, controller)
+        val overall = BookProgressLocator.computeOverallPositionMs(
+            chapters = chapters,
+            isMultiFile = book.book.isMultiFile,
+            chapterIndex = chIdx,
+            positionInChapterMs = posInCh
+        )
+        previousSpotBeforeJump = SavedSpot(
+            bookId = book.book.id,
+            chapterIndex = chIdx,
+            chapterTitle = chapters[chIdx].title,
+            positionInChapterMs = posInCh,
+            overallPositionMs = overall
+        )
     }
 
     private fun armSleepTimerIfInNightWindow(forceReset: Boolean) {
@@ -385,16 +513,13 @@ class AudiobookPlayerController(
     private suspend fun handleActivePlaybackTick(controller: MediaController) {
         val now = System.currentTimeMillis()
 
-        // If playback crossed into the night sleep window while running, auto-arm the timer!
         if (sleepTimerEndElapsedMs == 0L) {
             armSleepTimerIfInNightWindow(forceReset = false)
         }
 
-        // Handle active sleep timer countdown + gentle 15s fade-out
         if (sleepTimerEndElapsedMs > 0L) {
             val remainingMs = sleepTimerEndElapsedMs - now
             if (remainingMs <= 0L) {
-                // Sleep timer expired: pause, rewind 10s so she doesn't miss where she drifted off, restore volume
                 controller.pause()
                 val rewound = (controller.currentPosition - 10_000L).coerceAtLeast(0L)
                 controller.seekTo(rewound)
@@ -406,7 +531,6 @@ class AudiobookPlayerController(
             }
         }
 
-        // Persist position every 5 seconds
         if (now - lastPersistedElapsedMs >= 5_000L) {
             persistCurrentPosition(isFinished = false)
             lastPersistedElapsedMs = now
@@ -431,6 +555,19 @@ class AudiobookPlayerController(
         }
     }
 
+    private fun resolveEffectiveTotalDuration(
+        book: BookWithChapters,
+        controller: MediaController
+    ): Long {
+        val fromBook = BookProgressLocator.effectiveTotalDurationMs(book.sortedChapters, book.book.totalDurationMs)
+        if (fromBook > 0L) return fromBook
+        return if (!book.book.isMultiFile) {
+            controller.duration.takeIf { it > 0L } ?: 0L
+        } else {
+            0L
+        }
+    }
+
     private fun refreshStateFromPlayer() {
         val book = currentBook ?: return
         val controller = mediaController ?: return
@@ -445,6 +582,14 @@ class AudiobookPlayerController(
             controller.duration.takeIf { it > 0L } ?: 0L
         }
 
+        val totalBookDur = resolveEffectiveTotalDuration(book, controller)
+        val overallPos = BookProgressLocator.computeOverallPositionMs(
+            chapters = chapters,
+            isMultiFile = book.book.isMultiFile,
+            chapterIndex = chapterIdx,
+            positionInChapterMs = posInChapter
+        )
+
         val now = System.currentTimeMillis()
         val sleepActive = sleepTimerEndElapsedMs > 0L && controller.isPlaying
         val sleepRem = if (sleepActive) (sleepTimerEndElapsedMs - now).coerceAtLeast(0L) else 0L
@@ -455,16 +600,20 @@ class AudiobookPlayerController(
                 bookTitle = book.book.title,
                 bookAuthor = book.book.author,
                 coverImagePath = book.book.coverImagePath,
+                isMultiFile = book.book.isMultiFile,
                 chapterIndex = chapterIdx,
                 chapterTitle = ch.title,
                 chapterCount = chapters.size,
                 positionInChapterMs = posInChapter,
                 chapterDurationMs = chapterDur,
+                overallPositionMs = overallPos,
+                totalBookDurationMs = totalBookDur,
                 isPlaying = controller.isPlaying,
                 isBuffering = controller.playbackState == Player.STATE_BUFFERING,
                 sleepTimerActive = sleepActive,
                 sleepTimerRemainingMs = sleepRem,
-                sleepDurationMinutes = currentSettings.sleepDurationMinutes
+                sleepDurationMinutes = currentSettings.sleepDurationMinutes,
+                previousSpotBeforeJump = previousSpotBeforeJump?.takeIf { s -> s.bookId == book.book.id }
             )
         }
     }
@@ -481,7 +630,6 @@ class AudiobookPlayerController(
             lastPlayedAt = now,
             isFinished = isFinished
         )
-        // Keep in-memory copy fresh
         currentBook = book.copy(
             book = book.book.copy(
                 currentChapterIndex = chapterIdx,

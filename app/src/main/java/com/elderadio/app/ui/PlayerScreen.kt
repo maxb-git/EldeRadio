@@ -21,20 +21,33 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.FormatListBulleted
+import androidx.compose.material.icons.automirrored.rounded.Undo
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.Bedtime
+import androidx.compose.material.icons.rounded.FastForward
 import androidx.compose.material.icons.rounded.Forward30
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Replay
 import androidx.compose.material.icons.rounded.Replay30
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -43,32 +56,66 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
+import com.elderadio.app.data.ChapterEntity
+import com.elderadio.app.media.BookProgressLocator
 import com.elderadio.app.media.PlaybackState
 import com.elderadio.app.media.SleepTimerSchedule
+import kotlin.math.roundToInt
+import kotlin.math.roundToLong
+
+private sealed interface PendingChapterAction {
+    data object RestartCurrent : PendingChapterAction
+    data class JumpToChapter(val index: Int, val title: String) : PendingChapterAction
+}
 
 @Composable
 fun PlayerScreen(
     playbackState: PlaybackState,
+    chapters: List<ChapterEntity>,
     onBackToLibrary: () -> Unit,
     onTogglePlayPause: () -> Unit,
     onSkipBackward: () -> Unit,
     onSkipForward: () -> Unit,
-    onOpenChapters: () -> Unit,
+    onJumpToOverallPosition: (Long) -> Unit,
+    onRestartChapter: () -> Unit,
+    onSelectChapter: (Int) -> Unit,
+    onUndoLastJump: () -> Unit,
+    onDismissUndo: () -> Unit,
+    onOpenFullChapters: () -> Unit,
     onResetSleepTimer: () -> Unit,
     onDismissError: () -> Unit
 ) {
     val safeBack = rememberDebouncedClick(onClick = onBackToLibrary)
     val safePlayPause = rememberDebouncedClick(debounceMs = 450L, onClick = onTogglePlayPause)
     val safeResetSleep = rememberDebouncedClick(onClick = onResetSleepTimer)
+    val safeUndo = rememberDebouncedClick(onClick = onUndoLastJump)
+    val safeDismissUndo = rememberDebouncedClick(onClick = onDismissUndo)
+
+    var showJumpDialog by remember { mutableStateOf(false) }
+    var pendingChapterAction by remember { mutableStateOf<PendingChapterAction?>(null) }
+
+    val totalDurationMs = playbackState.totalBookDurationMs.coerceAtLeast(playbackState.chapterDurationMs)
+    val overallPositionMs = playbackState.overallPositionMs
+    val overallProgress = if (totalDurationMs > 0L) {
+        (overallPositionMs.toFloat() / totalDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        0f
+    }
+    val overallPercent = (overallProgress * 100f).roundToInt()
 
     val chapterProgress = if (playbackState.chapterDurationMs > 0L) {
         (playbackState.positionInChapterMs.toFloat() / playbackState.chapterDurationMs.toFloat())
             .coerceIn(0f, 1f)
     } else {
-        0f
+        overallProgress
     }
     val remainingInChapterMs = (playbackState.chapterDurationMs - playbackState.positionInChapterMs)
         .coerceAtLeast(0L)
+
+    val hasNextChapter = playbackState.chapterIndex + 1 < chapters.size
+    val nextChapterTitle = chapters.getOrNull(playbackState.chapterIndex + 1)?.title.orEmpty()
 
     Column(
         modifier = Modifier
@@ -93,7 +140,7 @@ fun PlayerScreen(
                     onClick = safeBack,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White.copy(alpha = 0.16f),
+                        containerColor = Color.White.copy(alpha = 0.2f),
                         contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
@@ -102,11 +149,13 @@ fun PlayerScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = null,
+                        tint = Color.White,
                         modifier = Modifier.size(30.dp)
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = "All Books",
+                        color = Color.White,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.Bold
                     )
@@ -118,8 +167,8 @@ fun PlayerScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .verticalScroll(rememberScrollState())
-                .padding(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(18.dp)
+                .padding(horizontal = 18.dp, vertical = 16.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             // Error Banner if any
             if (!playbackState.errorMessage.isNullOrBlank()) {
@@ -141,10 +190,86 @@ fun PlayerScreen(
                         )
                         Button(
                             onClick = onDismissError,
-                            colors = ButtonDefaults.buttonColors(containerColor = EldeColors.ErrorText),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EldeColors.ErrorText,
+                                contentColor = Color.White
+                            ),
                             modifier = Modifier.height(54.dp)
                         ) {
-                            Text("OK", fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                            Text("OK", color = Color.White, fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                }
+            }
+
+            // Safety-Net "Return to Previous Spot" Banner after any progress or chapter jump
+            val prevSpot = playbackState.previousSpotBeforeJump
+            if (prevSpot != null) {
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = EldeColors.UndoBg),
+                    border = BorderStroke(2.5.dp, EldeColors.UndoBorder),
+                    shape = RoundedCornerShape(18.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Text(
+                            text = "Moved from ${SleepTimerSchedule.formatDuration(prevSpot.overallPositionMs)}" +
+                                if (chapters.size > 1) " (Chapter ${prevSpot.chapterIndex + 1})" else "",
+                            color = EldeColors.UndoText,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp)
+                        ) {
+                            Button(
+                                onClick = safeUndo,
+                                shape = RoundedCornerShape(14.dp),
+                                colors = ButtonDefaults.buttonColors(
+                                    containerColor = EldeColors.UndoBorder,
+                                    contentColor = Color.White
+                                ),
+                                modifier = Modifier
+                                    .weight(1.4f)
+                                    .height(62.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.Undo,
+                                    contentDescription = null,
+                                    tint = Color.White,
+                                    modifier = Modifier.size(24.dp)
+                                )
+                                Spacer(Modifier.width(8.dp))
+                                Text(
+                                    text = "Return Back",
+                                    color = Color.White,
+                                    fontSize = 18.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                            OutlinedButton(
+                                onClick = safeDismissUndo,
+                                shape = RoundedCornerShape(14.dp),
+                                border = BorderStroke(2.dp, EldeColors.UndoBorder),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color.White,
+                                    contentColor = EldeColors.UndoText
+                                ),
+                                modifier = Modifier
+                                    .weight(1f)
+                                    .height(62.dp)
+                            ) {
+                                Text(
+                                    text = "Stay Here",
+                                    color = EldeColors.UndoText,
+                                    fontSize = 17.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
                         }
                     }
                 }
@@ -158,20 +283,20 @@ fun PlayerScreen(
                 modifier = Modifier.fillMaxWidth()
             ) {
                 Row(
-                    modifier = Modifier.padding(18.dp),
+                    modifier = Modifier.padding(16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     BookCoverArt(
                         coverImagePath = playbackState.coverImagePath,
                         title = playbackState.bookTitle,
-                        size = 96.dp
+                        size = 88.dp
                     )
                     Spacer(Modifier.width(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
                             text = playbackState.bookTitle,
-                            fontSize = 23.sp,
-                            lineHeight = 28.sp,
+                            fontSize = 22.sp,
+                            lineHeight = 27.sp,
                             fontWeight = FontWeight.Bold,
                             color = EldeColors.TextPrimary,
                             maxLines = 2,
@@ -180,18 +305,19 @@ fun PlayerScreen(
                         Spacer(Modifier.height(6.dp))
                         Text(
                             text = playbackState.chapterTitle,
-                            fontSize = 19.sp,
-                            lineHeight = 24.sp,
+                            fontSize = 18.sp,
+                            lineHeight = 23.sp,
                             fontWeight = FontWeight.SemiBold,
                             color = EldeColors.Navy,
                             maxLines = 2,
                             overflow = TextOverflow.Ellipsis
                         )
-                        if (playbackState.chapterCount > 1) {
+                        if (chapters.size > 1) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Chapter ${playbackState.chapterIndex + 1} of ${playbackState.chapterCount}",
+                                text = "Chapter ${playbackState.chapterIndex + 1} of ${chapters.size}",
                                 fontSize = 16.sp,
+                                fontWeight = FontWeight.Medium,
                                 color = EldeColors.TextSecondary
                             )
                         }
@@ -250,6 +376,7 @@ fun PlayerScreen(
                         ) {
                             Text(
                                 text = "+${playbackState.sleepDurationMinutes} min",
+                                color = EldeColors.TextPrimary,
                                 fontSize = 19.sp,
                                 fontWeight = FontWeight.Bold
                             )
@@ -258,49 +385,12 @@ fun PlayerScreen(
                 }
             }
 
-            // Clear Non-Fiddly Progress Display
-            Column(
-                modifier = Modifier.fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(8.dp)
-            ) {
-                LinearProgressIndicator(
-                    progress = { chapterProgress },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .height(14.dp)
-                        .clip(RoundedCornerShape(7.dp)),
-                    color = EldeColors.Navy,
-                    trackColor = EldeColors.NavyLight
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.SpaceBetween
-                ) {
-                    Text(
-                        text = SleepTimerSchedule.formatDuration(playbackState.positionInChapterMs),
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = EldeColors.TextPrimary
-                    )
-                    Text(
-                        text = if (playbackState.chapterDurationMs > 0L) {
-                            "${SleepTimerSchedule.formatDuration(remainingInChapterMs)} left"
-                        } else {
-                            ""
-                        },
-                        fontSize = 19.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EldeColors.TextSecondary
-                    )
-                }
-            }
-
-            // GIANT Play / Pause Hero Button (impossible to miss even with shaking hands)
+            // GIANT Play / Pause Hero Button (always prominent near top)
             Button(
                 onClick = safePlayPause,
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(126.dp),
+                    .height(124.dp),
                 shape = RoundedCornerShape(26.dp),
                 colors = ButtonDefaults.buttonColors(
                     containerColor = if (playbackState.isPlaying) EldeColors.PauseAmber else EldeColors.PlayGreen,
@@ -311,11 +401,13 @@ fun PlayerScreen(
                 Icon(
                     imageVector = if (playbackState.isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                     contentDescription = null,
+                    tint = Color.White,
                     modifier = Modifier.size(54.dp)
                 )
                 Spacer(Modifier.width(16.dp))
                 Text(
                     text = if (playbackState.isPlaying) "PAUSE" else "PLAY",
+                    color = Color.White,
                     fontSize = 34.sp,
                     fontWeight = FontWeight.ExtraBold
                 )
@@ -324,37 +416,543 @@ fun PlayerScreen(
             // Widely Spaced Back 30s / Forward 30s Buttons
             Row(
                 modifier = Modifier.fillMaxWidth(),
-                horizontalArrangement = Arrangement.spacedBy(18.dp)
+                horizontalArrangement = Arrangement.spacedBy(16.dp)
             ) {
                 BigOutlinedButton(
                     text = "Back 30s",
                     icon = Icons.Rounded.Replay30,
-                    height = 84.dp,
+                    height = 82.dp,
                     modifier = Modifier.weight(1f),
                     onClick = onSkipBackward
                 )
                 BigOutlinedButton(
                     text = "Fwd 30s",
                     icon = Icons.Rounded.Forward30,
-                    height = 84.dp,
+                    height = 82.dp,
                     modifier = Modifier.weight(1f),
                     onClick = onSkipForward
                 )
             }
 
-            // Large Choose Chapter Button
-            if (playbackState.chapterCount > 1) {
-                BigSolidButton(
-                    text = "Choose Chapter (${playbackState.chapterIndex + 1} of ${playbackState.chapterCount})",
-                    icon = Icons.AutoMirrored.Rounded.FormatListBulleted,
-                    containerColor = EldeColors.Navy,
-                    height = 84.dp,
-                    modifier = Modifier.fillMaxWidth(),
-                    onClick = onOpenChapters
-                )
+            // Book Progress Card (tapping opens Accidental-Click-Proof Jump Dialog — never seeks on stray tap!)
+            Card(
+                onClick = rememberDebouncedClick {
+                    if (totalDurationMs > 0L) showJumpDialog = true
+                },
+                colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
+                border = BorderStroke(2.dp, EldeColors.CardBorder),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(18.dp),
+                    verticalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (chapters.size > 1) "Book Progress" else "Progress",
+                            color = EldeColors.Navy,
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        Text(
+                            text = "$overallPercent%",
+                            color = EldeColors.Navy,
+                            fontSize = 20.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                    }
+                    LinearProgressIndicator(
+                        progress = { if (chapters.size > 1) overallProgress else chapterProgress },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .height(16.dp)
+                            .clip(RoundedCornerShape(8.dp)),
+                        color = EldeColors.Navy,
+                        trackColor = EldeColors.NavyLight
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween
+                    ) {
+                        Text(
+                            text = SleepTimerSchedule.formatDuration(overallPositionMs),
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EldeColors.TextPrimary
+                        )
+                        Text(
+                            text = if (totalDurationMs > 0L) {
+                                val rem = (totalDurationMs - overallPositionMs).coerceAtLeast(0L)
+                                "${SleepTimerSchedule.formatDuration(rem)} left"
+                            } else {
+                                ""
+                            },
+                            fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EldeColors.TextSecondary
+                        )
+                    }
+                    if (chapters.size > 1 && playbackState.chapterDurationMs > 0L) {
+                        Text(
+                            text = "This chapter: ${SleepTimerSchedule.formatDuration(playbackState.positionInChapterMs)} • ${SleepTimerSchedule.formatDuration(remainingInChapterMs)} left",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = EldeColors.TextSecondary
+                        )
+                    }
+                    if (totalDurationMs > 0L) {
+                        Spacer(Modifier.height(2.dp))
+                        BigOutlinedButton(
+                            text = "Jump to Another Spot",
+                            icon = Icons.Rounded.FastForward,
+                            height = 68.dp,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = { showJumpDialog = true }
+                        )
+                    }
+                }
             }
 
-            Spacer(Modifier.height(12.dp))
+            // Accidental-Click-Proof Chapter Controls (Restart Chapter & Next Chapter)
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                BigOutlinedButton(
+                    text = if (chapters.size > 1) "Restart Ch." else "Start Over",
+                    icon = Icons.Rounded.Replay,
+                    height = 76.dp,
+                    modifier = Modifier.weight(1f),
+                    onClick = { pendingChapterAction = PendingChapterAction.RestartCurrent }
+                )
+                if (chapters.size > 1) {
+                    BigOutlinedButton(
+                        text = "Next Ch.",
+                        icon = Icons.Rounded.SkipNext,
+                        height = 76.dp,
+                        enabled = hasNextChapter,
+                        modifier = Modifier.weight(1f),
+                        onClick = {
+                            if (hasNextChapter) {
+                                pendingChapterAction = PendingChapterAction.JumpToChapter(
+                                    index = playbackState.chapterIndex + 1,
+                                    title = nextChapterTitle
+                                )
+                            }
+                        }
+                    )
+                }
+            }
+
+            // Inline Chapters List right below while listening!
+            Card(
+                colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
+                border = BorderStroke(2.dp, EldeColors.CardBorder),
+                shape = RoundedCornerShape(20.dp),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(16.dp),
+                    verticalArrangement = Arrangement.spacedBy(12.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = if (chapters.size > 1) "Chapters (${chapters.size})" else "Chapters",
+                            color = EldeColors.Navy,
+                            fontSize = 21.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                        if (chapters.size > 6) {
+                            OutlinedButton(
+                                onClick = rememberDebouncedClick(onClick = onOpenFullChapters),
+                                shape = RoundedCornerShape(12.dp),
+                                border = BorderStroke(2.dp, EldeColors.Navy),
+                                colors = ButtonDefaults.outlinedButtonColors(
+                                    containerColor = Color.White,
+                                    contentColor = EldeColors.Navy
+                                )
+                            ) {
+                                Icon(
+                                    imageVector = Icons.AutoMirrored.Rounded.FormatListBulleted,
+                                    contentDescription = null,
+                                    tint = EldeColors.Navy,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                                Spacer(Modifier.width(6.dp))
+                                Text(
+                                    text = "Full List",
+                                    color = EldeColors.Navy,
+                                    fontSize = 15.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        }
+                    }
+
+                    if (chapters.size <= 1) {
+                        Text(
+                            text = "This audio file does not have separate chapters saved inside it. Use \"Jump to Another Spot\" or \"Start Over\" above to move through the recording safely.",
+                            color = EldeColors.TextSecondary,
+                            fontSize = 17.sp,
+                            lineHeight = 24.sp
+                        )
+                    } else {
+                        chapters.forEachIndexed { index, chapter ->
+                            val isCurrent = index == playbackState.chapterIndex
+                            val safeSelect = rememberDebouncedClick {
+                                pendingChapterAction = if (isCurrent) {
+                                    PendingChapterAction.RestartCurrent
+                                } else {
+                                    PendingChapterAction.JumpToChapter(index, chapter.title)
+                                }
+                            }
+                            Card(
+                                onClick = safeSelect,
+                                colors = CardDefaults.cardColors(
+                                    containerColor = if (isCurrent) EldeColors.NavyLight else EldeColors.Background
+                                ),
+                                border = BorderStroke(
+                                    width = if (isCurrent) 2.5.dp else 1.5.dp,
+                                    color = if (isCurrent) EldeColors.Navy else EldeColors.CardBorder
+                                ),
+                                shape = RoundedCornerShape(16.dp),
+                                modifier = Modifier.fillMaxWidth()
+                            ) {
+                                Row(
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Column(modifier = Modifier.weight(1f)) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Text(
+                                                text = "Chapter ${index + 1}",
+                                                fontSize = 15.sp,
+                                                fontWeight = FontWeight.Bold,
+                                                color = EldeColors.Navy
+                                            )
+                                            if (isCurrent) {
+                                                Spacer(Modifier.width(8.dp))
+                                                Icon(
+                                                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                                    contentDescription = "Current chapter",
+                                                    tint = EldeColors.PlayGreen,
+                                                    modifier = Modifier.size(20.dp)
+                                                )
+                                                Spacer(Modifier.width(4.dp))
+                                                Text(
+                                                    text = "NOW PLAYING",
+                                                    fontSize = 14.sp,
+                                                    fontWeight = FontWeight.ExtraBold,
+                                                    color = EldeColors.PlayGreen
+                                                )
+                                            }
+                                        }
+                                        Spacer(Modifier.height(4.dp))
+                                        Text(
+                                            text = chapter.title,
+                                            fontSize = 19.sp,
+                                            lineHeight = 24.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = EldeColors.TextPrimary,
+                                            maxLines = 2,
+                                            overflow = TextOverflow.Ellipsis
+                                        )
+                                    }
+                                    if (chapter.durationMs > 0L) {
+                                        Spacer(Modifier.width(10.dp))
+                                        Text(
+                                            text = SleepTimerSchedule.formatDuration(chapter.durationMs),
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.SemiBold,
+                                            color = EldeColors.TextSecondary
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            Spacer(Modifier.height(16.dp))
+        }
+    }
+
+    // Accidental-Click-Proof Progress Jump Dialog
+    if (showJumpDialog && totalDurationMs > 0L) {
+        ProgressJumpDialog(
+            currentOverallMs = overallPositionMs,
+            totalDurationMs = totalDurationMs,
+            chapters = chapters,
+            isMultiFile = playbackState.isMultiFile,
+            onConfirmJump = { targetMs ->
+                showJumpDialog = false
+                onJumpToOverallPosition(targetMs)
+            },
+            onDismiss = { showJumpDialog = false }
+        )
+    }
+
+    // Accidental-Click-Proof Chapter Confirmation Dialog
+    when (val action = pendingChapterAction) {
+        is PendingChapterAction.RestartCurrent -> {
+            SafeConfirmDialog(
+                title = if (chapters.size > 1) "Restart This Chapter?" else "Start From Beginning?",
+                message = if (chapters.size > 1) {
+                    "Go back to the start of \"${playbackState.chapterTitle}\"? You can always tap \"Return Back\" afterward if you change your mind."
+                } else {
+                    "Go back to the very beginning (0:00)? You can always tap \"Return Back\" afterward if you change your mind."
+                },
+                confirmText = if (chapters.size > 1) "Yes, Restart Chapter" else "Yes, Start Over",
+                onConfirm = {
+                    pendingChapterAction = null
+                    onRestartChapter()
+                },
+                onDismiss = { pendingChapterAction = null }
+            )
+        }
+        is PendingChapterAction.JumpToChapter -> {
+            SafeConfirmDialog(
+                title = "Jump to Chapter ${action.index + 1}?",
+                message = "Switch to \"${action.title}\"? Your current spot will be saved so you can return to it with one tap.",
+                confirmText = "Yes, Play Chapter ${action.index + 1}",
+                onConfirm = {
+                    pendingChapterAction = null
+                    onSelectChapter(action.index)
+                },
+                onDismiss = { pendingChapterAction = null }
+            )
+        }
+        null -> Unit
+    }
+}
+
+@Composable
+private fun ProgressJumpDialog(
+    currentOverallMs: Long,
+    totalDurationMs: Long,
+    chapters: List<ChapterEntity>,
+    isMultiFile: Boolean,
+    onConfirmJump: (Long) -> Unit,
+    onDismiss: () -> Unit
+) {
+    var selectedMs by remember { mutableLongStateOf(currentOverallMs.coerceIn(0L, totalDurationMs)) }
+    val selectedPercent = if (totalDurationMs > 0L) {
+        ((selectedMs.toFloat() / totalDurationMs.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+    } else {
+        0
+    }
+    val currentPercent = if (totalDurationMs > 0L) {
+        ((currentOverallMs.toFloat() / totalDurationMs.toFloat()) * 100f).roundToInt().coerceIn(0, 100)
+    } else {
+        0
+    }
+
+    val previewTarget = remember(selectedMs, chapters, isMultiFile, totalDurationMs) {
+        BookProgressLocator.resolveOverallPosition(
+            chapters = chapters,
+            isMultiFile = isMultiFile,
+            storedBookDurationMs = totalDurationMs,
+            targetOverallMs = selectedMs
+        )
+    }
+
+    val safeConfirm = rememberDebouncedClick { onConfirmJump(selectedMs) }
+    val safeDismiss = rememberDebouncedClick(onClick = onDismiss)
+
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Card(
+            colors = CardDefaults.cardColors(containerColor = Color.White),
+            border = BorderStroke(3.dp, EldeColors.Navy),
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 16.dp)
+        ) {
+            Column(
+                modifier = Modifier
+                    .verticalScroll(rememberScrollState())
+                    .padding(22.dp),
+                verticalArrangement = Arrangement.spacedBy(16.dp)
+            ) {
+                Text(
+                    text = "Jump to Another Spot",
+                    color = EldeColors.TextPrimary,
+                    fontSize = 24.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Text(
+                    text = "Currently at ${SleepTimerSchedule.formatDuration(currentOverallMs)} ($currentPercent%). Nothing moves until you tap \"Jump Here\".",
+                    color = EldeColors.TextSecondary,
+                    fontSize = 17.sp,
+                    lineHeight = 23.sp
+                )
+
+                // Clear Preview Box
+                Card(
+                    colors = CardDefaults.cardColors(containerColor = EldeColors.NavyLight),
+                    border = BorderStroke(2.dp, EldeColors.Navy),
+                    shape = RoundedCornerShape(16.dp),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(4.dp)
+                    ) {
+                        Text(
+                            text = "New spot: ${SleepTimerSchedule.formatDuration(selectedMs)} ($selectedPercent%)",
+                            color = EldeColors.TextPrimary,
+                            fontSize = 22.sp,
+                            fontWeight = FontWeight.ExtraBold
+                        )
+                        if (chapters.size > 1 && previewTarget.chapterTitle.isNotBlank()) {
+                            Text(
+                                text = "Chapter ${previewTarget.chapterIndex + 1}: ${previewTarget.chapterTitle}",
+                                color = EldeColors.Navy,
+                                fontSize = 17.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                maxLines = 2,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+
+                // Slider for visual selection (does not affect live playback until confirmed!)
+                Slider(
+                    value = selectedMs.toFloat(),
+                    onValueChange = { selectedMs = it.roundToLong().coerceIn(0L, totalDurationMs) },
+                    valueRange = 0f..totalDurationMs.toFloat().coerceAtLeast(1f),
+                    colors = SliderDefaults.colors(
+                        thumbColor = EldeColors.Navy,
+                        activeTrackColor = EldeColors.Navy,
+                        inactiveTrackColor = EldeColors.NavyLight
+                    ),
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                // Big Percentage Preset Buttons (super easy for shaky hands: e.g. jump straight to 50%!)
+                Text(
+                    text = "Quick jump:",
+                    color = EldeColors.TextPrimary,
+                    fontSize = 17.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(0 to "0%", 25 to "25%", 50 to "50%", 75 to "75%").forEach { (pct, label) ->
+                        val isSelected = selectedPercent in (pct - 2)..(pct + 2)
+                        Button(
+                            onClick = { selectedMs = (totalDurationMs * pct) / 100L },
+                            shape = RoundedCornerShape(14.dp),
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = if (isSelected) EldeColors.Navy else EldeColors.NavyLight,
+                                contentColor = if (isSelected) Color.White else EldeColors.TextPrimary
+                            ),
+                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(60.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = if (isSelected) Color.White else EldeColors.TextPrimary,
+                                fontSize = 18.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                // Big Fine-Tuning Time Stepper Buttons (-10m, -5m, +5m, +10m)
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.spacedBy(10.dp)
+                ) {
+                    listOf(-10 to "-10m", -5 to "-5m", 5 to "+5m", 10 to "+10m").forEach { (mins, label) ->
+                        OutlinedButton(
+                            onClick = {
+                                selectedMs = (selectedMs + mins * 60_000L).coerceIn(0L, totalDurationMs)
+                            },
+                            shape = RoundedCornerShape(14.dp),
+                            border = BorderStroke(2.dp, EldeColors.Navy),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.White,
+                                contentColor = EldeColors.Navy
+                            ),
+                            contentPadding = PaddingValues(horizontal = 4.dp, vertical = 8.dp),
+                            modifier = Modifier
+                                .weight(1f)
+                                .height(58.dp)
+                        ) {
+                            Text(
+                                text = label,
+                                color = EldeColors.Navy,
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    }
+                }
+
+                Spacer(Modifier.height(4.dp))
+
+                // Big Confirm & Cancel Buttons
+                Button(
+                    onClick = safeConfirm,
+                    shape = RoundedCornerShape(18.dp),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EldeColors.PlayGreen,
+                        contentColor = Color.White
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(74.dp)
+                ) {
+                    Text(
+                        text = "Jump to ${SleepTimerSchedule.formatDuration(selectedMs)} ($selectedPercent%)",
+                        color = Color.White,
+                        fontSize = 20.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = safeDismiss,
+                    shape = RoundedCornerShape(18.dp),
+                    border = BorderStroke(2.5.dp, EldeColors.Navy),
+                    colors = ButtonDefaults.outlinedButtonColors(
+                        containerColor = Color.White,
+                        contentColor = EldeColors.Navy
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(66.dp)
+                ) {
+                    Text(
+                        text = "Cancel (Stay Here)",
+                        color = EldeColors.Navy,
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+            }
         }
     }
 }

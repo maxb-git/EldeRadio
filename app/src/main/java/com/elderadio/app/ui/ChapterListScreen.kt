@@ -31,6 +31,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
@@ -51,6 +55,7 @@ fun ChapterListScreen(
 ) {
     val safeBack = rememberDebouncedClick(onClick = onBack)
     val listState = rememberLazyListState()
+    var pendingChapter by remember { mutableStateOf<Pair<Int, String>?>(null) }
 
     LaunchedEffect(currentChapterIndex, chapters.size) {
         if (currentChapterIndex in chapters.indices) {
@@ -79,7 +84,7 @@ fun ChapterListScreen(
                     onClick = safeBack,
                     shape = RoundedCornerShape(16.dp),
                     colors = ButtonDefaults.buttonColors(
-                        containerColor = Color.White.copy(alpha = 0.16f),
+                        containerColor = Color.White.copy(alpha = 0.2f),
                         contentColor = Color.White
                     ),
                     contentPadding = PaddingValues(horizontal = 18.dp, vertical = 14.dp),
@@ -88,18 +93,20 @@ fun ChapterListScreen(
                     Icon(
                         imageVector = Icons.AutoMirrored.Rounded.ArrowBack,
                         contentDescription = null,
+                        tint = Color.White,
                         modifier = Modifier.size(30.dp)
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
                         text = "Back to Book",
+                        color = Color.White,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
                     text = "Chapters — $bookTitle",
-                    color = Color.White.copy(alpha = 0.92f),
+                    color = Color.White,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
@@ -117,7 +124,9 @@ fun ChapterListScreen(
         ) {
             itemsIndexed(chapters, key = { idx, ch -> "${ch.id}_$idx" }) { index, chapter ->
                 val isCurrent = index == currentChapterIndex
-                val safeSelect = rememberDebouncedClick { onSelectChapter(index) }
+                val safeSelect = rememberDebouncedClick {
+                    pendingChapter = index to chapter.title
+                }
 
                 Card(
                     onClick = safeSelect,
@@ -187,5 +196,20 @@ fun ChapterListScreen(
             }
             item { Spacer(Modifier.height(16.dp)) }
         }
+    }
+
+    val chosen = pendingChapter
+    if (chosen != null) {
+        val (idx, title) = chosen
+        SafeConfirmDialog(
+            title = if (idx == currentChapterIndex) "Restart Chapter ${idx + 1}?" else "Jump to Chapter ${idx + 1}?",
+            message = "Play \"$title\" from the beginning? Your previous spot will be saved so you can return to it with one tap.",
+            confirmText = "Yes, Play Chapter ${idx + 1}",
+            onConfirm = {
+                pendingChapter = null
+                onSelectChapter(idx)
+            },
+            onDismiss = { pendingChapter = null }
+        )
     }
 }

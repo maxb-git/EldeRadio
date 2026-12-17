@@ -1,5 +1,6 @@
 package com.elderadio.app.media
 
+import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.RandomAccessFile
 import java.nio.ByteBuffer
@@ -14,10 +15,52 @@ data class ParsedChapter(
 )
 
 /**
+ * Parses podcast/audiobook chapter markers embedded in plain text metadata
+ * (e.g. show notes, ID3 COMM/USLT, or MP4 desc/ldes) such as:
+ *   00:00 Intro
+ *   (05:32) Zone 2 training
+ *   [1:04:15] - Q&A
+ */
+object TimestampChapterParser {
+    private val lineRegex = Regex(
+        """^\s*[\[\(]?(\d{1,2}):(\d{2})(?::(\d{2}))?[\]\)]?\s*[-–—:|•]?\s*(.+?)\s*$"""
+    )
+
+    fun parseFromText(text: String): List<ParsedChapter> {
+        if (text.isBlank()) return emptyList()
+        val parsed = mutableListOf<ParsedChapter>()
+        for (rawLine in text.lineSequence()) {
+            val match = lineRegex.matchEntire(rawLine) ?: continue
+            val p1 = match.groupValues[1].toLongOrNull() ?: continue
+            val p2 = match.groupValues[2].toLongOrNull() ?: continue
+            val p3Str = match.groupValues[3]
+            val title = match.groupValues[4].trim()
+            if (title.isBlank()) continue
+
+            val totalSeconds = if (p3Str.isNotEmpty()) {
+                val p3 = p3Str.toLongOrNull() ?: continue
+                if (p2 >= 60 || p3 >= 60) continue
+                p1 * 3600L + p2 * 60L + p3
+            } else {
+                if (p2 >= 60) continue
+                p1 * 60L + p2
+            }
+            val startMs = totalSeconds * 1000L
+            if (parsed.isEmpty() || startMs > parsed.last().startMs) {
+                parsed.add(ParsedChapter(title = title, startMs = startMs))
+            }
+        }
+        // Require at least 2 distinct chapters so stray clock times in a description aren't mistaken for chapters
+        return if (parsed.size >= 2) parsed else emptyList()
+    }
+}
+
+/**
  * Lightweight, allocation-safe parser for MP4/M4B/M4A chapters.
- * Supports both:
+ * Supports:
  * 1. Nero chapters (`moov -> udta -> chpl`)
  * 2. QuickTime chapter tracks (`moov -> trak` referenced by `tref -> chap`)
+ * 3. Fallback timestamped chapter lists in MP4 `ilst` description/comment/lyrics atoms
  */
 object Mp4ChapterParser {
 
@@ -35,10 +78,10 @@ object Mp4ChapterParser {
         val handlerType: String,
         val chapterRefTrackIds: List<Int>,
         val timescale: Long,
-        val sttsEntries: List<Pair<Int, Long>>, // (sampleCount, sampleDelta)
+        val sttsEntries: List<Pair<Int, Long>>,
         val chunkOffsets: List<Long>,
         val sampleSizes: List<Int>,
-        val samplesPerChunk: List<Triple<Int, Int, Int>> // (firstChunk, samplesPerChunk, descIndex)
+        val samplesPerChunk: List<Triple<Int, Int, Int>>
     )
 
     fun parseChapters(file: File): List<ParsedChapter> {
@@ -63,14 +106,46 @@ object Mp4ChapterParser {
             }
         }
 
-        // 2. Fallback: QuickTime chapter track (tref -> chap)
+        // 2. QuickTime chapter track (tref -> chap)
         val tracks = parseTracks(raf, moov)
         val referencedChapterIds = tracks.flatMap { it.chapterRefTrackIds }.toSet()
         val chapterTrack = tracks.firstOrNull { it.trackId in referencedChapterIds }
             ?: tracks.firstOrNull { it.handlerType == "text" || it.handlerType == "sbtl" }
-            ?: return emptyList()
+        if (chapterTrack != null) {
+            val qtChapters = readQuickTimeChapterTrack(raf, fileSize, chapterTrack)
+            if (qtChapters.isNotEmpty()) return qtChapters
+        }
 
-        return readQuickTimeChapterTrack(raf, fileSize, chapterTrack)
+        // 3. Fallback: timestamped chapters inside MP4 metadata description/comment/lyrics atoms
+        if (udta != null) {
+            val meta = findChildBox(raf, udta.dataOffset, udta.endOffset, "meta")
+            if (meta != null && meta.dataSize > 4) {
+                // FullBox 'meta' starts with 4 bytes version+flags before child atoms
+                val ilst = findChildBox(raf, meta.dataOffset + 4, meta.endOffset, "ilst")
+                if (ilst != null) {
+                    val textChapters = parseIlstTimestampChapters(raf, ilst)
+                    if (textChapters.isNotEmpty()) return textChapters
+                }
+            }
+        }
+
+        return emptyList()
+    }
+
+    private fun parseIlstTimestampChapters(raf: RandomAccessFile, ilst: BoxHeader): List<ParsedChapter> {
+        val candidateAtomTypes = setOf("ldes", "desc", "\u00A9cmt", "\u00A9lyr")
+        for (item in listChildBoxes(raf, ilst.dataOffset, ilst.endOffset)) {
+            if (item.type !in candidateAtomTypes) continue
+            val dataBox = findChildBox(raf, item.dataOffset, item.endOffset, "data") ?: continue
+            if (dataBox.dataSize <= 8 || dataBox.dataSize > 512 * 1024) continue
+            val bytes = ByteArray((dataBox.dataSize - 8).toInt())
+            raf.seek(dataBox.dataOffset + 8)
+            raf.readFully(bytes)
+            val text = String(bytes, StandardCharsets.UTF_8)
+            val parsed = TimestampChapterParser.parseFromText(text)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
     }
 
     private fun parseChplBox(raf: RandomAccessFile, chpl: BoxHeader): List<ParsedChapter> {
@@ -189,14 +264,12 @@ object Mp4ChapterParser {
             return emptyList()
         }
 
-        // Expand sample durations
         val sampleDurations = mutableListOf<Long>()
         for ((count, delta) in track.sttsEntries) {
             repeat(count.coerceAtMost(10_000)) { sampleDurations.add(delta) }
             if (sampleDurations.size >= 10_000) break
         }
 
-        // Expand sample file offsets using stsc + stco + stsz
         val sampleOffsets = mutableListOf<Pair<Long, Int>>()
         var sampleIdx = 0
         val totalChunks = track.chunkOffsets.size
@@ -319,7 +392,7 @@ object Mp4ChapterParser {
         raf.seek(box.dataOffset)
         raf.readFully(b)
         val buf = ByteBuffer.wrap(b).order(ByteOrder.BIG_ENDIAN)
-        buf.position(4) // version + flags
+        buf.position(4)
         val count = buf.int.coerceIn(0, 10_000)
         val out = ArrayList<Pair<Int, Long>>(count)
         for (i in 0 until count) {
@@ -436,7 +509,9 @@ object Mp4ChapterParser {
 }
 
 /**
- * Lightweight parser for ID3v2.3 / ID3v2.4 CHAP frames in MP3 audiobooks.
+ * Parser for MP3 chapters:
+ * 1. ID3v2.3 / ID3v2.4 `CHAP` frames (handling unsynchronisation and inconsistent v2.4 frame sizes)
+ * 2. Fallback: timestamped chapter lists in ID3 `COMM`, `USLT`, or `TXXX` metadata frames
  */
 object Mp3ChapterParser {
 
@@ -455,8 +530,9 @@ object Mp3ChapterParser {
                 val tagSize = readSynchsafeInt(header, 6)
                 if (tagSize <= 0 || tagSize > 32 * 1024 * 1024) return emptyList()
 
-                val tagBytes = ByteArray(minOf(tagSize.toLong(), raf.length() - 10).toInt())
-                raf.readFully(tagBytes)
+                val rawTagBytes = ByteArray(minOf(tagSize.toLong(), raf.length() - 10).toInt())
+                raf.readFully(rawTagBytes)
+                val tagBytes = if ((flags and 0x80) != 0) removeUnsynchronisation(rawTagBytes) else rawTagBytes
                 parseId3Tag(tagBytes, majorVersion, flags)
             }
         }.getOrDefault(emptyList())
@@ -464,7 +540,6 @@ object Mp3ChapterParser {
 
     internal fun parseId3Tag(tagBytes: ByteArray, majorVersion: Int, flags: Int): List<ParsedChapter> {
         var pos = 0
-        // Skip extended header if present (bit 6)
         if ((flags and 0x40) != 0 && tagBytes.size >= 4) {
             val extSize = if (majorVersion == 4) {
                 readSynchsafeInt(tagBytes, 0)
@@ -474,26 +549,60 @@ object Mp3ChapterParser {
             pos += extSize.coerceAtLeast(0)
         }
 
-        val chapters = mutableListOf<ParsedChapter>()
+        val chapFrames = mutableListOf<ParsedChapter>()
+        val fallbackTexts = mutableListOf<String>()
+
         while (pos + 10 <= tagBytes.size) {
-            if (tagBytes[pos] == 0.toByte()) break // padding reached
+            if (tagBytes[pos] == 0.toByte()) break
             val frameId = String(tagBytes, pos, 4, StandardCharsets.ISO_8859_1)
-            val frameSize = if (majorVersion == 4) {
-                readSynchsafeInt(tagBytes, pos + 4)
-            } else {
-                readBigEndianInt(tagBytes, pos + 4)
-            }
+            if (!isValidFrameId(frameId)) break
+
+            val frameSize = resolveFrameSize(tagBytes, pos, tagBytes.size, majorVersion)
+            val frameFlagsLow = tagBytes[pos + 9].toInt() and 0xFF
             pos += 10
             if (frameSize <= 0 || pos + frameSize > tagBytes.size) break
 
-            if (frameId == "CHAP") {
-                parseChapFrame(tagBytes, pos, frameSize, majorVersion, chapters.size + 1)?.let {
-                    chapters.add(it)
+            val frameData: ByteArray
+            val frameOffset: Int
+            val frameLen: Int
+            if (majorVersion == 4 && (frameFlagsLow and 0x02) != 0) {
+                // Per-frame unsynchronisation
+                val slice = tagBytes.copyOfRange(pos, pos + frameSize)
+                frameData = removeUnsynchronisation(slice)
+                frameOffset = 0
+                frameLen = frameData.size
+            } else {
+                frameData = tagBytes
+                frameOffset = pos
+                frameLen = frameSize
+            }
+
+            when (frameId) {
+                "CHAP" -> {
+                    parseChapFrame(frameData, frameOffset, frameLen, majorVersion, chapFrames.size + 1)?.let {
+                        chapFrames.add(it)
+                    }
+                }
+                "COMM", "USLT" -> {
+                    decodeLangTextFrame(frameData, frameOffset, frameLen)?.let { fallbackTexts.add(it) }
+                }
+                "TXXX" -> {
+                    decodeTxxxFrame(frameData, frameOffset, frameLen)?.let { fallbackTexts.add(it) }
                 }
             }
             pos += frameSize
         }
-        return chapters.sortedBy { it.startMs }
+
+        if (chapFrames.isNotEmpty()) {
+            return chapFrames.sortedBy { it.startMs }
+        }
+
+        // Fallback to timestamped chapter notes in COMM / USLT / TXXX
+        for (text in fallbackTexts) {
+            val parsed = TimestampChapterParser.parseFromText(text)
+            if (parsed.isNotEmpty()) return parsed
+        }
+        return emptyList()
     }
 
     private fun parseChapFrame(
@@ -505,45 +614,120 @@ object Mp3ChapterParser {
     ): ParsedChapter? {
         val end = offset + length
         var p = offset
-        // Null-terminated element ID
+        val idStart = p
         while (p < end && data[p] != 0.toByte()) p++
+        val elementId = String(data, idStart, (p - idStart).coerceAtLeast(0), StandardCharsets.ISO_8859_1).trim()
         p++ // skip null
         if (p + 16 > end) return null
 
         val startMs = readBigEndianInt(data, p).toLong() and 0xFFFFFFFFL
         val endMs = readBigEndianInt(data, p + 4).toLong() and 0xFFFFFFFFL
-        p += 16 // startTime(4), endTime(4), startOffset(4), endOffset(4)
+        p += 16
 
         var title = ""
         while (p + 10 <= end) {
             if (data[p] == 0.toByte()) break
             val subId = String(data, p, 4, StandardCharsets.ISO_8859_1)
-            val subSize = if (majorVersion == 4) {
-                readSynchsafeInt(data, p + 4)
-            } else {
-                readBigEndianInt(data, p + 4)
-            }
+            if (!isValidFrameId(subId)) break
+            val subSize = resolveFrameSize(data, p, end, majorVersion)
             p += 10
             if (subSize <= 0 || p + subSize > end) break
-            if (subId == "TIT2") {
+            if (subId == "TIT2" || (subId == "TIT3" && title.isBlank())) {
                 title = decodeId3Text(data, p, subSize).trim()
-                break
+                if (subId == "TIT2" && title.isNotBlank()) break
             }
             p += subSize
         }
 
+        val finalTitle = title.ifBlank {
+            if (elementId.isNotBlank() && !elementId.matches(Regex("(?i)^(chp?|chap|chapter)?\\d+$"))) {
+                elementId
+            } else {
+                "Chapter $fallbackIndex"
+            }
+        }
+
         return ParsedChapter(
-            title = title.ifBlank { "Chapter $fallbackIndex" },
+            title = finalTitle,
             startMs = startMs,
             endMs = if (endMs > startMs) endMs else null
         )
     }
 
+    /**
+     * Resolves ID3 frame size, handling ID3v2.4 encoders that mistakenly write
+     * standard big-endian sizes instead of synchsafe integers.
+     */
+    private fun resolveFrameSize(data: ByteArray, headerOffset: Int, containerEnd: Int, majorVersion: Int): Int {
+        val bigEndian = readBigEndianInt(data, headerOffset + 4)
+        if (majorVersion != 4) return bigEndian
+
+        val synchsafe = readSynchsafeInt(data, headerOffset + 4)
+        if (synchsafe == bigEndian) return synchsafe
+
+        val afterSynchsafe = headerOffset + 10 + synchsafe
+        val synchsafeLooksValid = synchsafe > 0 && afterSynchsafe <= containerEnd &&
+            (afterSynchsafe == containerEnd || data[afterSynchsafe] == 0.toByte() ||
+                (afterSynchsafe + 4 <= containerEnd && isValidFrameId(String(data, afterSynchsafe, 4, StandardCharsets.ISO_8859_1))))
+
+        if (synchsafeLooksValid) return synchsafe
+
+        val afterBigEndian = headerOffset + 10 + bigEndian
+        val bigEndianLooksValid = bigEndian > 0 && afterBigEndian <= containerEnd &&
+            (afterBigEndian == containerEnd || data[afterBigEndian] == 0.toByte() ||
+                (afterBigEndian + 4 <= containerEnd && isValidFrameId(String(data, afterBigEndian, 4, StandardCharsets.ISO_8859_1))))
+
+        return if (bigEndianLooksValid) bigEndian else synchsafe
+    }
+
+    private fun isValidFrameId(id: String): Boolean {
+        return id.length == 4 && id.all { it in 'A'..'Z' || it in '0'..'9' }
+    }
+
+    private fun decodeLangTextFrame(data: ByteArray, offset: Int, length: Int): String? {
+        if (length <= 5) return null
+        val encoding = data[offset].toInt() and 0xFF
+        val bodyStart = offset + 4 // encoding(1) + lang(3)
+        val end = offset + length
+        val textStart = skipNullTerminatedString(data, bodyStart, end, encoding)
+        if (textStart >= end) return null
+        return decodeTextWithEncoding(data, textStart, end - textStart, encoding).trim().ifBlank { null }
+    }
+
+    private fun decodeTxxxFrame(data: ByteArray, offset: Int, length: Int): String? {
+        if (length <= 2) return null
+        val encoding = data[offset].toInt() and 0xFF
+        val end = offset + length
+        val valueStart = skipNullTerminatedString(data, offset + 1, end, encoding)
+        if (valueStart >= end) return null
+        return decodeTextWithEncoding(data, valueStart, end - valueStart, encoding).trim().ifBlank { null }
+    }
+
+    private fun skipNullTerminatedString(data: ByteArray, start: Int, end: Int, encoding: Int): Int {
+        var p = start
+        if (encoding == 1 || encoding == 2) {
+            while (p + 1 < end) {
+                if (data[p] == 0.toByte() && data[p + 1] == 0.toByte()) return p + 2
+                p += 2
+            }
+            return end
+        } else {
+            while (p < end) {
+                if (data[p] == 0.toByte()) return p + 1
+                p++
+            }
+            return end
+        }
+    }
+
     private fun decodeId3Text(data: ByteArray, offset: Int, length: Int): String {
         if (length <= 1) return ""
         val encoding = data[offset].toInt() and 0xFF
-        val textOffset = offset + 1
-        val textLen = length - 1
+        return decodeTextWithEncoding(data, offset + 1, length - 1, encoding)
+    }
+
+    private fun decodeTextWithEncoding(data: ByteArray, textOffset: Int, textLen: Int, encoding: Int): String {
+        if (textLen <= 0) return ""
         val raw = when (encoding) {
             0 -> String(data, textOffset, textLen, StandardCharsets.ISO_8859_1)
             1 -> decodeUtf16WithBom(data, textOffset, textLen)
@@ -564,6 +748,20 @@ object Mp3ChapterParser {
             else -> return String(data, offset, length, StandardCharsets.UTF_16)
         }
         return String(data, offset + 2, length - 2, charset)
+    }
+
+    private fun removeUnsynchronisation(input: ByteArray): ByteArray {
+        val out = ByteArrayOutputStream(input.size)
+        var i = 0
+        while (i < input.size) {
+            out.write(input[i].toInt())
+            if (input[i] == 0xFF.toByte() && i + 1 < input.size && input[i + 1] == 0x00.toByte()) {
+                i += 2
+            } else {
+                i++
+            }
+        }
+        return out.toByteArray()
     }
 
     private fun readSynchsafeInt(bytes: ByteArray, offset: Int): Int {

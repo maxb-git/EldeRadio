@@ -1,7 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.EldeRadio" parent="android:Theme.Material.Light.NoActionBar">
-        <item name="android:statusBarColor">#FF1B3A4B</item>
-        <item name="android:navigationBarColor">#FFFAF6F0</item>
+        <item name="android:statusBarColor">#FF123247</item>
+        <item name="android:navigationBarColor">#FFFAF7F2</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:forceDarkAllowed">false</item>
     </style>
 </resources>

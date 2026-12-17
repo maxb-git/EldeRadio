@@ -97,6 +97,59 @@ class ChapterParsersTest {
         }
     }
 
+    @Test
+    fun timestampChapterParser_extractsPodcastShowNoteChapters() {
+        val showNotes = """
+            Episode summary here.
+            00:00 Intro & overview
+            (05:30) Zone 2 cardio basics
+            [1:02:15] - VO2 max intervals
+        """.trimIndent()
+
+        val chapters = TimestampChapterParser.parseFromText(showNotes)
+        assertEquals(3, chapters.size)
+        assertEquals("Intro & overview", chapters[0].title)
+        assertEquals(0L, chapters[0].startMs)
+        assertEquals("Zone 2 cardio basics", chapters[1].title)
+        assertEquals((5 * 60 + 30) * 1000L, chapters[1].startMs)
+        assertEquals("VO2 max intervals", chapters[2].title)
+        assertEquals((3600 + 2 * 60 + 15) * 1000L, chapters[2].startMs)
+    }
+
+    @Test
+    fun mp3CommFrameFallback_extractsTimestampChaptersWhenNoChapFrames() {
+        val commentText = "00:00 Start\n10:00 Main Discussion\n25:30 Closing"
+        val commPayload = byteArrayOf(3) + // UTF-8
+            "eng".toByteArray(StandardCharsets.ISO_8859_1) +
+            byteArrayOf(0) + // empty short description
+            commentText.toByteArray(StandardCharsets.UTF_8)
+        val commFrame = "COMM".toByteArray(StandardCharsets.ISO_8859_1) +
+            intToBe(commPayload.size) + byteArrayOf(0, 0) + commPayload
+
+        val header = ByteArrayOutputStream().apply {
+            write("ID3".toByteArray(StandardCharsets.ISO_8859_1))
+            write(3)
+            write(0)
+            write(0)
+            write(toSynchsafe(commFrame.size))
+        }.toByteArray()
+
+        val tempFile = File.createTempFile("test_podcast", ".mp3")
+        try {
+            tempFile.writeBytes(header + commFrame)
+            val chapters = Mp3ChapterParser.parseChapters(tempFile)
+            assertEquals(3, chapters.size)
+            assertEquals("Start", chapters[0].title)
+            assertEquals(0L, chapters[0].startMs)
+            assertEquals("Main Discussion", chapters[1].title)
+            assertEquals(600_000L, chapters[1].startMs)
+            assertEquals("Closing", chapters[2].title)
+            assertEquals(1_530_000L, chapters[2].startMs)
+        } finally {
+            tempFile.delete()
+        }
+    }
+
     private fun buildId3v23ChapFrame(id: String, startMs: Int, endMs: Int, title: String): ByteArray {
         val titleBytes = title.toByteArray(StandardCharsets.UTF_8)
         val tit2Payload = byteArrayOf(3) + titleBytes // encoding 3 = UTF-8
