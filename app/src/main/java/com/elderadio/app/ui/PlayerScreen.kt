@@ -845,41 +845,6 @@ private fun ProgressJumpDialog(
                     modifier = Modifier.fillMaxWidth()
                 )
 
-                // Big Percentage Preset Buttons (super easy for shaky hands: e.g. jump straight to 50%!)
-                Text(
-                    text = "Quick jump:",
-                    color = EldeColors.TextPrimary,
-                    fontSize = 17.sp,
-                    fontWeight = FontWeight.Bold
-                )
-                Row(
-                    modifier = Modifier.fillMaxWidth(),
-                    horizontalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    listOf(0 to "0%", 25 to "25%", 50 to "50%", 75 to "75%").forEach { (pct, label) ->
-                        val isSelected = selectedPercent in (pct - 2)..(pct + 2)
-                        Button(
-                            onClick = { selectedMs = (totalDurationMs * pct) / 100L },
-                            shape = RoundedCornerShape(14.dp),
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = if (isSelected) EldeColors.Navy else EldeColors.NavyLight,
-                                contentColor = if (isSelected) Color.White else EldeColors.TextPrimary
-                            ),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 10.dp),
-                            modifier = Modifier
-                                .weight(1f)
-                                .height(60.dp)
-                        ) {
-                            Text(
-                                text = label,
-                                color = if (isSelected) Color.White else EldeColors.TextPrimary,
-                                fontSize = 18.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-
                 // Big Fine-Tuning Time Stepper Buttons (-10m, -5m, +5m, +10m)
                 Row(
                     modifier = Modifier.fillMaxWidth(),

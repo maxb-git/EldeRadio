@@ -265,6 +265,26 @@ class AudiobookPlayerController(
         }
     }
 
+    /**
+     * Plays or pauses a specific book directly from the library dashboard.
+     * Because EldeRadio uses a single player instance, starting a different book
+     * automatically saves and pauses whatever book was previously playing.
+     */
+    fun togglePlayPauseForBook(bookId: String) {
+        scope.launch {
+            if (currentBook?.book?.id == bookId && (mediaController?.mediaItemCount ?: 0) > 0) {
+                val controller = ensureController()
+                if (controller.isPlaying) {
+                    controller.pause()
+                } else {
+                    playInternal()
+                }
+            } else {
+                openBook(bookId, autoPlay = true)
+            }
+        }
+    }
+
     private suspend fun playInternal() {
         val controller = ensureController()
         val now = System.currentTimeMillis()

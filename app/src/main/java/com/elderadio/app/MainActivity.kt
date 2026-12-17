@@ -67,6 +67,10 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
         app.playerController.openBook(bookId, autoPlay)
     }
 
+    fun toggleBookPlayPause(bookId: String) {
+        app.playerController.togglePlayPauseForBook(bookId)
+    }
+
     fun togglePlayPause() = app.playerController.togglePlayPause()
     fun skipBackward() = app.playerController.skipBackward(30)
     fun skipForward() = app.playerController.skipForward(30)
@@ -202,11 +206,15 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
         AppScreen.LIBRARY -> {
             LibraryScreen(
                 books = books,
+                playbackState = playbackState,
                 settings = settings,
                 syncProgress = syncProgress,
-                onOpenBook = { bookId, autoPlay ->
-                    vm.openBook(bookId, autoPlay)
+                onOpenBook = { bookId ->
+                    vm.openBook(bookId, autoPlay = false)
                     currentScreen = AppScreen.PLAYER
+                },
+                onToggleBookPlayPause = { bookId ->
+                    vm.toggleBookPlayPause(bookId)
                 },
                 onSyncNow = { vm.syncNow() },
                 onInstallUpdate = { vm.installPendingUpdate() },

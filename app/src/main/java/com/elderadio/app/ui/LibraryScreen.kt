@@ -2,6 +2,7 @@ package com.elderadio.app.ui
 
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.waitForUpOrCancellation
@@ -23,6 +24,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SystemUpdate
@@ -50,6 +52,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.elderadio.app.data.BookWithChapters
 import com.elderadio.app.data.CaregiverSettings
+import com.elderadio.app.media.PlaybackState
 import com.elderadio.app.media.SleepTimerSchedule
 import com.elderadio.app.sync.SyncProgress
 import kotlinx.coroutines.Job
@@ -61,9 +64,11 @@ import kotlin.math.roundToInt
 @Composable
 fun LibraryScreen(
     books: List<BookWithChapters>,
+    playbackState: PlaybackState,
     settings: CaregiverSettings,
     syncProgress: SyncProgress,
-    onOpenBook: (String, Boolean) -> Unit,
+    onOpenBook: (String) -> Unit,
+    onToggleBookPlayPause: (String) -> Unit,
     onSyncNow: () -> Unit,
     onInstallUpdate: () -> Unit,
     onOpenCaregiverSettings: () -> Unit
@@ -79,8 +84,9 @@ fun LibraryScreen(
         !isNight && settings.hasPendingUpdate && File(settings.pendingUpdateApkPath).exists()
     }
 
-    val continueBook = remember(books) {
-        books.firstOrNull { it.book.lastPlayedAt > 0L }
+    val continueBook = remember(books, playbackState.bookId) {
+        books.firstOrNull { it.book.id == playbackState.bookId }
+            ?: books.firstOrNull { it.book.lastPlayedAt > 0L }
     }
     val otherBooks = remember(books, continueBook) {
         if (continueBook == null) books else books.filter { it.book.id != continueBook.book.id }
@@ -258,7 +264,11 @@ fun LibraryScreen(
             if (continueBook != null) {
                 item(key = "continue_header") {
                     Text(
-                        text = "Continue Listening",
+                        text = if (playbackState.bookId == continueBook.book.id && playbackState.isPlaying) {
+                            "Now Playing"
+                        } else {
+                            "Continue Listening"
+                        },
                         fontSize = 21.sp,
                         fontWeight = FontWeight.Bold,
                         color = EldeColors.Navy
@@ -267,8 +277,9 @@ fun LibraryScreen(
                 item(key = "continue_book_${continueBook.book.id}") {
                     ContinueBookCard(
                         item = continueBook,
-                        onOpen = { onOpenBook(continueBook.book.id, false) },
-                        onPlay = { onOpenBook(continueBook.book.id, true) }
+                        playbackState = playbackState,
+                        onOpen = { onOpenBook(continueBook.book.id) },
+                        onTogglePlayPause = { onToggleBookPlayPause(continueBook.book.id) }
                     )
                 }
             }
@@ -287,7 +298,9 @@ fun LibraryScreen(
                 items(otherBooks, key = { it.book.id }) { item ->
                     BookListCard(
                         item = item,
-                        onClick = { onOpenBook(item.book.id, false) }
+                        isPlaying = playbackState.bookId == item.book.id && playbackState.isPlaying,
+                        onOpen = { onOpenBook(item.book.id) },
+                        onTogglePlayPause = { onToggleBookPlayPause(item.book.id) }
                     )
                 }
             }
@@ -310,85 +323,116 @@ fun LibraryScreen(
 @Composable
 private fun ContinueBookCard(
     item: BookWithChapters,
+    playbackState: PlaybackState,
     onOpen: () -> Unit,
-    onPlay: () -> Unit
+    onTogglePlayPause: () -> Unit
 ) {
     val safeOpen = rememberDebouncedClick(onClick = onOpen)
-    val percent = (item.progressFraction() * 100f).roundToInt()
+    val isThisBookLoaded = playbackState.bookId == item.book.id
+    val isThisBookPlaying = isThisBookLoaded && playbackState.isPlaying
+
+    val progressFraction = if (isThisBookLoaded && playbackState.totalBookDurationMs > 0L) {
+        (playbackState.overallPositionMs.toFloat() / playbackState.totalBookDurationMs.toFloat()).coerceIn(0f, 1f)
+    } else {
+        item.progressFraction()
+    }
+    val percent = (progressFraction * 100f).roundToInt()
     val chapterCount = item.sortedChapters.size
-    val chapterNum = (item.book.currentChapterIndex + 1).coerceIn(1, chapterCount.coerceAtLeast(1))
+    val activeChapterIdx = if (isThisBookLoaded) playbackState.chapterIndex else item.book.currentChapterIndex
+    val chapterNum = (activeChapterIdx + 1).coerceIn(1, chapterCount.coerceAtLeast(1))
 
     Card(
-        onClick = safeOpen,
         colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
-        border = BorderStroke(3.dp, EldeColors.Navy),
+        border = BorderStroke(3.dp, if (isThisBookPlaying) EldeColors.PlayGreen else EldeColors.Navy),
         shape = RoundedCornerShape(22.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 4.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Column(
-            modifier = Modifier.padding(18.dp),
-            verticalArrangement = Arrangement.spacedBy(16.dp)
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                BookCoverArt(
-                    coverImagePath = item.book.coverImagePath,
-                    title = item.book.title,
-                    size = 92.dp
-                )
-                Spacer(Modifier.width(16.dp))
-                Column(modifier = Modifier.weight(1f)) {
-                    Text(
-                        text = item.book.title,
-                        fontSize = 23.sp,
-                        lineHeight = 28.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = EldeColors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                    if (item.book.author.isNotBlank()) {
-                        Spacer(Modifier.height(4.dp))
-                        Text(
-                            text = item.book.author,
-                            fontSize = 17.sp,
-                            color = EldeColors.TextSecondary,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis
-                        )
-                    }
-                    Spacer(Modifier.height(6.dp))
-                    Text(
-                        text = if (chapterCount > 1) {
-                            "Chapter $chapterNum of $chapterCount • $percent%"
-                        } else {
-                            "$percent% listened"
-                        },
-                        fontSize = 17.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = EldeColors.Navy
-                    )
-                }
-            }
-
-            LinearProgressIndicator(
-                progress = { item.progressFraction() },
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Tapping the book's cover, title, or progress area opens the focused book screen
+            Column(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .height(10.dp)
-                    .clip(RoundedCornerShape(5.dp)),
-                color = EldeColors.PlayGreen,
-                trackColor = EldeColors.NavyLight
-            )
+                    .clickable(onClick = safeOpen)
+                    .padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 14.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp)
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    BookCoverArt(
+                        coverImagePath = item.book.coverImagePath,
+                        title = item.book.title,
+                        size = 92.dp
+                    )
+                    Spacer(Modifier.width(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(
+                            text = item.book.title,
+                            fontSize = 23.sp,
+                            lineHeight = 28.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EldeColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                        if (item.book.author.isNotBlank()) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = item.book.author,
+                                fontSize = 17.sp,
+                                color = EldeColors.TextSecondary,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            text = if (chapterCount > 1) {
+                                "Chapter $chapterNum of $chapterCount • $percent%"
+                            } else {
+                                "$percent% listened"
+                            },
+                            fontSize = 17.sp,
+                            fontWeight = FontWeight.SemiBold,
+                            color = EldeColors.Navy
+                        )
+                        if (isThisBookPlaying && playbackState.sleepTimerActive) {
+                            Spacer(Modifier.height(4.dp))
+                            Text(
+                                text = "Sleep timer: ${SleepTimerSchedule.formatDuration(playbackState.sleepTimerRemainingMs)} left",
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EldeColors.PauseAmber
+                            )
+                        }
+                    }
+                }
 
-            BigSolidButton(
-                text = "PLAY",
-                icon = Icons.Rounded.PlayArrow,
-                containerColor = EldeColors.PlayGreen,
-                height = 76.dp,
-                modifier = Modifier.fillMaxWidth(),
-                onClick = onPlay
-            )
+                LinearProgressIndicator(
+                    progress = { progressFraction },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .height(10.dp)
+                        .clip(RoundedCornerShape(5.dp)),
+                    color = EldeColors.PlayGreen,
+                    trackColor = EldeColors.NavyLight
+                )
+            }
+
+            // Dedicated PLAY / PAUSE button toggles playback right on the dashboard without navigating away
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 18.dp, end = 18.dp, bottom = 18.dp)
+            ) {
+                BigSolidButton(
+                    text = if (isThisBookPlaying) "PAUSE" else "PLAY",
+                    icon = if (isThisBookPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    containerColor = if (isThisBookPlaying) EldeColors.PauseAmber else EldeColors.PlayGreen,
+                    height = 78.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onTogglePlayPause
+                )
+            }
         }
     }
 }
@@ -396,90 +440,114 @@ private fun ContinueBookCard(
 @Composable
 private fun BookListCard(
     item: BookWithChapters,
-    onClick: () -> Unit
+    isPlaying: Boolean,
+    onOpen: () -> Unit,
+    onTogglePlayPause: () -> Unit
 ) {
-    val safeClick = rememberDebouncedClick(onClick = onClick)
+    val safeOpen = rememberDebouncedClick(onClick = onOpen)
     val percent = (item.progressFraction() * 100f).roundToInt()
     val chapterCount = item.sortedChapters.size
     val chapterNum = (item.book.currentChapterIndex + 1).coerceIn(1, chapterCount.coerceAtLeast(1))
 
     Card(
-        onClick = safeClick,
         colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
-        border = BorderStroke(2.dp, EldeColors.CardBorder),
+        border = BorderStroke(
+            width = if (isPlaying) 3.dp else 2.dp,
+            color = if (isPlaying) EldeColors.PlayGreen else EldeColors.CardBorder
+        ),
         shape = RoundedCornerShape(20.dp),
         elevation = CardDefaults.cardElevation(defaultElevation = 2.dp),
         modifier = Modifier.fillMaxWidth()
     ) {
-        Row(
-            modifier = Modifier
-                .fillMaxWidth()
-                .padding(16.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            BookCoverArt(
-                coverImagePath = item.book.coverImagePath,
-                title = item.book.title,
-                size = 84.dp
-            )
-            Spacer(Modifier.width(16.dp))
-            Column(modifier = Modifier.weight(1f)) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(modifier = Modifier.fillMaxWidth()) {
+            // Tapping the book's cover, title, or progress opens the focused book screen
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable(onClick = safeOpen)
+                    .padding(start = 16.dp, end = 16.dp, top = 16.dp, bottom = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                BookCoverArt(
+                    coverImagePath = item.book.coverImagePath,
+                    title = item.book.title,
+                    size = 84.dp
+                )
+                Spacer(Modifier.width(16.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Text(
+                            text = item.book.title,
+                            fontSize = 21.sp,
+                            lineHeight = 26.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = EldeColors.TextPrimary,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.weight(1f)
+                        )
+                        if (item.book.isFinished) {
+                            Spacer(Modifier.width(8.dp))
+                            Icon(
+                                imageVector = Icons.Rounded.CheckCircle,
+                                contentDescription = "Finished",
+                                tint = EldeColors.DoneGreen,
+                                modifier = Modifier.size(28.dp)
+                            )
+                        }
+                    }
+                    if (item.book.author.isNotBlank()) {
+                        Spacer(Modifier.height(3.dp))
+                        Text(
+                            text = item.book.author,
+                            fontSize = 16.sp,
+                            color = EldeColors.TextSecondary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
+                        )
+                    }
+                    Spacer(Modifier.height(8.dp))
                     Text(
-                        text = item.book.title,
-                        fontSize = 21.sp,
-                        lineHeight = 26.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = EldeColors.TextPrimary,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                        modifier = Modifier.weight(1f)
+                        text = when {
+                            item.book.isFinished -> "Finished"
+                            item.book.lastPlayedAt == 0L && chapterCount > 1 -> "$chapterCount chapters • New"
+                            item.book.lastPlayedAt == 0L -> "New book"
+                            chapterCount > 1 -> "Chapter $chapterNum of $chapterCount • $percent%"
+                            else -> "$percent% listened"
+                        },
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EldeColors.Navy
                     )
-                    if (item.book.isFinished) {
-                        Spacer(Modifier.width(8.dp))
-                        Icon(
-                            imageVector = Icons.Rounded.CheckCircle,
-                            contentDescription = "Finished",
-                            tint = EldeColors.DoneGreen,
-                            modifier = Modifier.size(28.dp)
+                    if (percent > 0 && !item.book.isFinished) {
+                        Spacer(Modifier.height(8.dp))
+                        LinearProgressIndicator(
+                            progress = { item.progressFraction() },
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .height(8.dp)
+                                .clip(RoundedCornerShape(4.dp)),
+                            color = EldeColors.PlayGreen,
+                            trackColor = EldeColors.NavyLight
                         )
                     }
                 }
-                if (item.book.author.isNotBlank()) {
-                    Spacer(Modifier.height(3.dp))
-                    Text(
-                        text = item.book.author,
-                        fontSize = 16.sp,
-                        color = EldeColors.TextSecondary,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis
-                    )
-                }
-                Spacer(Modifier.height(8.dp))
-                Text(
-                    text = when {
-                        item.book.isFinished -> "Finished"
-                        item.book.lastPlayedAt == 0L && chapterCount > 1 -> "$chapterCount chapters • New"
-                        item.book.lastPlayedAt == 0L -> "New book"
-                        chapterCount > 1 -> "Chapter $chapterNum of $chapterCount • $percent%"
-                        else -> "$percent% listened"
-                    },
-                    fontSize = 16.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    color = EldeColors.Navy
+            }
+
+            // Dedicated PLAY / PAUSE button on each book card (auto-pauses any other playing book!)
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(start = 16.dp, end = 16.dp, bottom = 14.dp)
+            ) {
+                BigSolidButton(
+                    text = if (isPlaying) "PAUSE" else "PLAY",
+                    icon = if (isPlaying) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                    containerColor = if (isPlaying) EldeColors.PauseAmber else EldeColors.PlayGreen,
+                    height = 68.dp,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = onTogglePlayPause
                 )
-                if (percent > 0 && !item.book.isFinished) {
-                    Spacer(Modifier.height(8.dp))
-                    LinearProgressIndicator(
-                        progress = { item.progressFraction() },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .height(8.dp)
-                            .clip(RoundedCornerShape(4.dp)),
-                        color = EldeColors.PlayGreen,
-                        trackColor = EldeColors.NavyLight
-                    )
-                }
             }
         }
     }
