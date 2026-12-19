@@ -121,6 +121,20 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
         }
     }
 
+    fun addPodcastFeed(feedUrl: String, customTitle: String, maxEpisodes: Int) {
+        viewModelScope.launch {
+            app.settingsRepository.addPodcastFeed(feedUrl, customTitle, maxEpisodes)
+            DailySyncWorker.enqueueImmediateSync(app)
+        }
+    }
+
+    fun removePodcastFeed(feedId: String) {
+        viewModelScope.launch {
+            app.settingsRepository.removePodcastFeed(feedId)
+            app.podcastSyncEngine.syncAllFeeds(activePlayingBookId = app.playerController.activePlayingBookId())
+        }
+    }
+
     fun saveSleepTimer(enabled: Boolean, startMin: Int, endMin: Int, durationMin: Int) {
         viewModelScope.launch {
             app.settingsRepository.updateSleepTimerConfig(enabled, startMin, endMin, durationMin)
@@ -290,6 +304,8 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
                 isLinkingTester = isLinkingTester,
                 onSaveDriveConfig = { f, k -> vm.saveDriveConfig(f, k) },
                 onSaveSyncPrefs = { w, d -> vm.saveSyncPrefs(w, d) },
+                onAddPodcastFeed = { u, t, n -> vm.addPodcastFeed(u, t, n) },
+                onRemovePodcastFeed = { id -> vm.removePodcastFeed(id) },
                 onSaveSleepTimer = { e, s, end, dur -> vm.saveSleepTimer(e, s, end, dur) },
                 onSaveGitHubConfig = { r, t, c -> vm.saveGitHubConfig(r, t, c) },
                 onLinkPrivateTester = { url, code -> vm.linkPrivateTester(url, code) },

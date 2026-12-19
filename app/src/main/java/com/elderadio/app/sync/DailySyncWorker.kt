@@ -78,13 +78,22 @@ class DailySyncWorker(
                 }
 
                 try {
+                    val activeBookId = app.playerController.activePlayingBookId()
                     if (settings.isDriveConfigured) {
-                        app.syncEngine.syncNow(
-                            activePlayingBookId = app.playerController.activePlayingBookId()
-                        )
+                        app.syncEngine.syncNow(activePlayingBookId = activeBookId)
                     }
 
-                    if (settings.githubRepo.isNotBlank()) {
+                    // Sync configured RSS podcast feeds (e.g., BBC Shipping Forecast)
+                    try {
+                        app.podcastSyncEngine.syncAllFeeds(
+                            activePlayingBookId = activeBookId,
+                            onProgress = { p -> app.syncEngine.updateExternalProgress(p) }
+                        )
+                    } finally {
+                        app.syncEngine.updateExternalProgress(SyncProgress(isSyncing = false))
+                    }
+
+                    if (settings.controlCentreUrl.isNotBlank() || settings.githubRepo.isNotBlank()) {
                         app.gitHubUpdater.checkAndDownloadUpdate()
                     }
                 } finally {

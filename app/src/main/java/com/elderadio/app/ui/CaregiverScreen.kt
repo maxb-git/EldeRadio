@@ -25,6 +25,8 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.CloudSync
+import androidx.compose.material.icons.rounded.Delete
+import androidx.compose.material.icons.rounded.Podcasts
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Remove
 import androidx.compose.material.icons.rounded.Security
@@ -78,6 +80,8 @@ fun CaregiverScreen(
     isLinkingTester: Boolean,
     onSaveDriveConfig: (folderId: String, apiKey: String) -> Unit,
     onSaveSyncPrefs: (wifiOnly: Boolean, deleteRemoved: Boolean) -> Unit,
+    onAddPodcastFeed: (feedUrl: String, customTitle: String, maxEpisodes: Int) -> Unit,
+    onRemovePodcastFeed: (feedId: String) -> Unit,
     onSaveSleepTimer: (enabled: Boolean, startMin: Int, endMin: Int, durationMin: Int) -> Unit,
     onSaveGitHubConfig: (repo: String, token: String, controlCentreUrl: String) -> Unit,
     onLinkPrivateTester: (controlCentreUrl: String, code: String) -> Unit,
@@ -104,6 +108,10 @@ fun CaregiverScreen(
     var githubToken by remember { mutableStateOf(settings.githubToken) }
     var controlCentreUrl by remember { mutableStateOf(settings.controlCentreUrl) }
     var adminTesterCode by remember { mutableStateOf("") }
+
+    var newPodcastUrl by remember { mutableStateOf("") }
+    var newPodcastTitle by remember { mutableStateOf("") }
+    var newPodcastMaxEpisodes by remember { mutableIntStateOf(5) }
 
     var savedBanner by remember { mutableStateOf("") }
     var canInstallUnknownApps by remember { mutableStateOf(ApkInstaller.canRequestPackageInstalls(context)) }
@@ -323,8 +331,187 @@ fun CaregiverScreen(
                 }
             }
 
-            // 2. Auto-Engaging Night Sleep Timer Section
-            SectionCard(title = "2. Auto-Engaging Night Sleep Timer") {
+            // 2. Podcast Feeds (RSS) Section (Private Testing Feature!)
+            SectionCard(title = "2. Podcast Feeds (RSS)") {
+                Text(
+                    text = "Add any podcast RSS link (such as BBC Radio 4's The Shipping Forecast). Each podcast appears on My Books just like a book, with its latest episodes ready to play.",
+                    fontSize = 15.sp,
+                    color = EldeColors.TextSecondary
+                )
+
+                Text(
+                    text = "Quick presets:",
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EldeColors.TextPrimary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    FilterChip(
+                        selected = newPodcastUrl.contains("ShippingForecast", ignoreCase = true),
+                        onClick = {
+                            newPodcastUrl = "https://feeds.bbcsoundsrss.media/ShippingForecast.rss"
+                            newPodcastTitle = "The Shipping Forecast"
+                        },
+                        colors = chipColors,
+                        label = {
+                            Text(
+                                text = "+ BBC Shipping Forecast",
+                                color = if (newPodcastUrl.contains("ShippingForecast", ignoreCase = true)) Color.White else EldeColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    )
+                    FilterChip(
+                        selected = newPodcastUrl.contains("p0cjyk2w", ignoreCase = true),
+                        onClick = {
+                            newPodcastUrl = "https://podcasts.files.bbci.co.uk/p0cjyk2w.rss"
+                            newPodcastTitle = "The Sleeping Forecast"
+                        },
+                        colors = chipColors,
+                        label = {
+                            Text(
+                                text = "+ BBC Sleeping Forecast",
+                                color = if (newPodcastUrl.contains("p0cjyk2w", ignoreCase = true)) Color.White else EldeColors.TextPrimary,
+                                fontSize = 14.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                    )
+                }
+
+                OutlinedTextField(
+                    value = newPodcastUrl,
+                    onValueChange = { newPodcastUrl = it },
+                    label = { Text("Podcast RSS Feed URL") },
+                    singleLine = true,
+                    colors = inputColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
+                    value = newPodcastTitle,
+                    onValueChange = { newPodcastTitle = it },
+                    label = { Text("Display Name (optional — auto-detected from RSS)") },
+                    singleLine = true,
+                    colors = inputColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+
+                Text(
+                    text = "Keep latest episodes:",
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    color = EldeColors.TextPrimary
+                )
+                FlowRow(
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    listOf(3, 5, 10).forEach { count ->
+                        val selected = newPodcastMaxEpisodes == count
+                        FilterChip(
+                            selected = selected,
+                            onClick = { newPodcastMaxEpisodes = count },
+                            colors = chipColors,
+                            label = {
+                                Text(
+                                    text = "$count episodes",
+                                    color = if (selected) Color.White else EldeColors.TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.Bold
+                                )
+                            }
+                        )
+                    }
+                }
+
+                Button(
+                    onClick = {
+                        onAddPodcastFeed(newPodcastUrl, newPodcastTitle, newPodcastMaxEpisodes)
+                        savedBanner = "Podcast added! Downloading latest episodes in the background..."
+                        newPodcastUrl = ""
+                        newPodcastTitle = ""
+                    },
+                    enabled = newPodcastUrl.isNotBlank(),
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = EldeColors.PlayGreen,
+                        contentColor = Color.White,
+                        disabledContainerColor = EldeColors.DisabledBg,
+                        disabledContentColor = EldeColors.DisabledText
+                    ),
+                    modifier = Modifier.fillMaxWidth().height(54.dp)
+                ) {
+                    Icon(
+                        Icons.Rounded.Podcasts,
+                        contentDescription = null,
+                        tint = if (newPodcastUrl.isNotBlank()) Color.White else EldeColors.DisabledText,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(8.dp))
+                    Text(
+                        text = "Add Podcast & Download",
+                        color = if (newPodcastUrl.isNotBlank()) Color.White else EldeColors.DisabledText,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                if (settings.podcastFeeds.isNotEmpty()) {
+                    Text(
+                        text = "Subscribed podcasts (${settings.podcastFeeds.size}):",
+                        fontSize = 15.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = EldeColors.Navy
+                    )
+                    settings.podcastFeeds.forEach { feed ->
+                        Card(
+                            colors = CardDefaults.cardColors(containerColor = EldeColors.Background),
+                            border = BorderStroke(1.5.dp, EldeColors.CardBorder),
+                            shape = RoundedCornerShape(12.dp),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Row(
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Column(modifier = Modifier.weight(1f)) {
+                                    Text(
+                                        text = feed.customTitle.ifBlank { feed.feedUrl },
+                                        fontSize = 15.sp,
+                                        fontWeight = FontWeight.Bold,
+                                        color = EldeColors.TextPrimary
+                                    )
+                                    Text(
+                                        text = "Latest ${feed.maxEpisodes} episodes • ${feed.feedUrl}",
+                                        fontSize = 12.sp,
+                                        color = EldeColors.TextSecondary
+                                    )
+                                }
+                                IconButton(
+                                    onClick = {
+                                        onRemovePodcastFeed(feed.id)
+                                        savedBanner = "Podcast removed."
+                                    }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Delete,
+                                        contentDescription = "Remove podcast",
+                                        tint = EldeColors.ErrorText
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // 3. Auto-Engaging Night Sleep Timer Section
+            SectionCard(title = "3. Auto-Engaging Night Sleep Timer") {
                 ToggleRow(
                     title = "Enable automatic night sleep timer",
                     subtitle = "Automatically stops playback during night hours",
@@ -388,8 +575,8 @@ fun CaregiverScreen(
                 }
             }
 
-            // 3. Built-in App Updates (Control Centre + GitHub Releases)
-            SectionCard(title = "3. Automatic App Updates") {
+            // 4. Built-in App Updates (Control Centre + GitHub Releases)
+            SectionCard(title = "4. Automatic App Updates") {
                 Text(
                     text = "Installed version: v${BuildConfig.VERSION_NAME} (Channel: ${if (settings.isPrivateTester) "Private Testing" else "Public"})",
                     fontSize = 15.sp,
@@ -547,8 +734,8 @@ fun CaregiverScreen(
                 }
             }
 
-            // 4. Admin / Private Tester Access (bottom of Caregiver Settings)
-            SectionCard(title = "4. Admin / Private Tester Access") {
+            // 5. Admin / Private Tester Access (bottom of Caregiver Settings)
+            SectionCard(title = "5. Admin / Private Tester Access") {
                 if (settings.isPrivateTester) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = EldeColors.UpdateBg),

@@ -56,7 +56,9 @@ object SyncDiffPlanner {
         activePlayingBookId: String?
     ): Set<String> {
         return localBookIds.filter { localId ->
-            localId !in remoteBookIds && localId != activePlayingBookId
+            !localId.startsWith(PodcastSyncEngine.PODCAST_BOOK_PREFIX) &&
+                localId !in remoteBookIds &&
+                localId != activePlayingBookId
         }.toSet()
     }
 
@@ -76,6 +78,10 @@ class BookSyncEngine(
 
     private val _progress = MutableStateFlow(SyncProgress())
     val progress: StateFlow<SyncProgress> = _progress.asStateFlow()
+
+    fun updateExternalProgress(progress: SyncProgress) {
+        _progress.value = progress
+    }
 
     private val booksRootDir: File
         get() = File(context.filesDir, "books").apply { mkdirs() }
@@ -351,7 +357,7 @@ class BookSyncEngine(
      */
     suspend fun rescanLocalBooks(): Int = syncMutex.withLock {
         withContext(Dispatchers.IO) {
-            val allBooks = bookDao.getAllBooks()
+            val allBooks = bookDao.getAllBooks().filterNot { it.id.startsWith(PodcastSyncEngine.PODCAST_BOOK_PREFIX) }
             var rescanned = 0
             for (existing in allBooks) {
                 val bookDir = File(existing.localDirectoryPath)

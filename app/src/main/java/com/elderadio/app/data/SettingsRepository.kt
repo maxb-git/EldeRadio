@@ -10,10 +10,22 @@ import androidx.datastore.preferences.core.longPreferencesKey
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.datastore.preferences.preferencesDataStore
 import com.elderadio.app.BuildConfig
+import com.elderadio.app.sync.PodcastSyncEngine
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.Json
 import java.util.UUID
+
+@Serializable
+data class PodcastFeedConfig(
+    val id: String,
+    val feedUrl: String,
+    val customTitle: String = "",
+    val maxEpisodes: Int = 5
+)
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "elderadio_settings")
 
@@ -40,7 +52,8 @@ data class CaregiverSettings(
     val pendingUpdateVersionCode: Int = 0,
     val pendingUpdateApkPath: String = "",
     val pendingUpdateReleaseNotes: String = "",
-    val lastIndexedParserVersion: Int = 0
+    val lastIndexedParserVersion: Int = 0,
+    val podcastFeeds: List<PodcastFeedConfig> = emptyList()
 ) {
     val isDriveConfigured: Boolean
         get() = driveFolderId.isNotBlank() && driveApiKey.isNotBlank()
@@ -82,7 +95,10 @@ class SettingsRepository(private val context: Context) {
         val PENDING_UPDATE_APK_PATH = stringPreferencesKey("pending_update_apk_path")
         val PENDING_UPDATE_RELEASE_NOTES = stringPreferencesKey("pending_update_release_notes")
         val LAST_INDEXED_PARSER_VERSION = intPreferencesKey("last_indexed_parser_version")
+        val PODCAST_FEEDS_JSON = stringPreferencesKey("podcast_feeds_json")
     }
+
+    private val json = Json { ignoreUnknownKeys = true }
 
     val settingsFlow: Flow<CaregiverSettings> = context.dataStore.data.map { prefs ->
         CaregiverSettings(
@@ -106,7 +122,8 @@ class SettingsRepository(private val context: Context) {
             pendingUpdateVersionCode = prefs[Keys.PENDING_UPDATE_VERSION_CODE] ?: 0,
             pendingUpdateApkPath = prefs[Keys.PENDING_UPDATE_APK_PATH] ?: "",
             pendingUpdateReleaseNotes = prefs[Keys.PENDING_UPDATE_RELEASE_NOTES] ?: "",
-            lastIndexedParserVersion = prefs[Keys.LAST_INDEXED_PARSER_VERSION] ?: 0
+            lastIndexedParserVersion = prefs[Keys.LAST_INDEXED_PARSER_VERSION] ?: 0,
+            podcastFeeds = parsePodcastFeeds(prefs[Keys.PODCAST_FEEDS_JSON])
         )
     }
 
@@ -213,8 +230,47 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun addPodcastFeed(feedUrl: String, customTitle: String = "", maxEpisodes: Int = 5) {
+        val normalizedUrl = normalizeFeedUrl(feedUrl)
+        if (normalizedUrl.isBlank()) return
+        val id = PodcastSyncEngine.feedIdForUrl(normalizedUrl)
+        context.dataStore.edit { prefs ->
+            val current = parsePodcastFeeds(prefs[Keys.PODCAST_FEEDS_JSON])
+            val updated = current.filterNot { it.id == id } + PodcastFeedConfig(
+                id = id,
+                feedUrl = normalizedUrl,
+                customTitle = customTitle.trim(),
+                maxEpisodes = maxEpisodes.coerceIn(1, 20)
+            )
+            prefs[Keys.PODCAST_FEEDS_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    suspend fun removePodcastFeed(feedId: String) {
+        context.dataStore.edit { prefs ->
+            val current = parsePodcastFeeds(prefs[Keys.PODCAST_FEEDS_JSON])
+            val updated = current.filterNot { it.id == feedId }
+            prefs[Keys.PODCAST_FEEDS_JSON] = json.encodeToString(updated)
+        }
+    }
+
+    private fun parsePodcastFeeds(raw: String?): List<PodcastFeedConfig> {
+        if (raw.isNullOrBlank()) return emptyList()
+        return runCatching { json.decodeFromString<List<PodcastFeedConfig>>(raw) }.getOrDefault(emptyList())
+    }
+
     companion object {
         const val CURRENT_CHAPTER_PARSER_VERSION = 2
+
+        fun normalizeFeedUrl(raw: String): String {
+            val trimmed = raw.trim()
+            if (trimmed.isBlank()) return ""
+            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
+        }
 
         fun extractFolderId(input: String): String {
             val trimmed = input.trim()

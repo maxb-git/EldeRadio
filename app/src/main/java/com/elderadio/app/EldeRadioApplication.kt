@@ -6,6 +6,7 @@ import com.elderadio.app.data.SettingsRepository
 import com.elderadio.app.media.AudiobookPlayerController
 import com.elderadio.app.sync.BookSyncEngine
 import com.elderadio.app.sync.DailySyncWorker
+import com.elderadio.app.sync.PodcastSyncEngine
 import com.elderadio.app.update.GitHubUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -24,6 +25,8 @@ class EldeRadioApplication : Application() {
         private set
     lateinit var syncEngine: BookSyncEngine
         private set
+    lateinit var podcastSyncEngine: PodcastSyncEngine
+        private set
     lateinit var gitHubUpdater: GitHubUpdater
         private set
 
@@ -37,6 +40,11 @@ class EldeRadioApplication : Application() {
             settingsRepository = settingsRepository
         )
         syncEngine = BookSyncEngine(
+            context = this,
+            bookDao = database.bookDao(),
+            settingsRepository = settingsRepository
+        )
+        podcastSyncEngine = PodcastSyncEngine(
             context = this,
             bookDao = database.bookDao(),
             settingsRepository = settingsRepository
@@ -55,7 +63,8 @@ class EldeRadioApplication : Application() {
 
             // If it has been more than 24 hours since the last sync, kick off a background sync politely
             val dayMs = 24L * 60L * 60L * 1000L
-            if (settings.isDriveConfigured && (System.currentTimeMillis() - settings.lastSyncTimestampMs) >= dayMs) {
+            val hasSources = settings.isDriveConfigured || settings.podcastFeeds.isNotEmpty()
+            if (hasSources && (System.currentTimeMillis() - settings.lastSyncTimestampMs) >= dayMs) {
                 DailySyncWorker.enqueueImmediateSync(this@EldeRadioApplication)
             }
         }
