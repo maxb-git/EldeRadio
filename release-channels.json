@@ -1,6 +1,14 @@
 {
   "publicVersion": "v1.2.0",
   "privateVersion": "v1.3.0-beta.1",
-  "updatedAt": "2026-12-19T16:20:00Z",
-  "linkedTesters": []
+  "updatedAt": "2026-12-19T17:06:28.512Z",
+  "linkedTesters": [
+    {
+      "deviceId": "31adc2a3-1e09-4d70-aa32-73cb2a0fe642",
+      "deviceName": "Google Pixel 10a",
+      "appVersion": "1.2.0",
+      "linkedAt": "2026-12-19T17:06:28.374Z",
+      "lastSeenAt": "2026-12-19T17:06:28.374Z"
+    }
+  ]
 }
