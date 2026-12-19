@@ -74,10 +74,14 @@ fun CaregiverScreen(
     syncProgress: SyncProgress,
     updateStatusMessage: String,
     isCheckingUpdate: Boolean,
+    testerStatusMessage: String,
+    isLinkingTester: Boolean,
     onSaveDriveConfig: (folderId: String, apiKey: String) -> Unit,
     onSaveSyncPrefs: (wifiOnly: Boolean, deleteRemoved: Boolean) -> Unit,
     onSaveSleepTimer: (enabled: Boolean, startMin: Int, endMin: Int, durationMin: Int) -> Unit,
-    onSaveGitHubConfig: (repo: String, token: String) -> Unit,
+    onSaveGitHubConfig: (repo: String, token: String, controlCentreUrl: String) -> Unit,
+    onLinkPrivateTester: (controlCentreUrl: String, code: String) -> Unit,
+    onUnlinkPrivateTester: () -> Unit,
     onTriggerSyncNow: () -> Unit,
     onRescanChapters: () -> Unit,
     onCheckUpdateNow: () -> Unit,
@@ -98,6 +102,8 @@ fun CaregiverScreen(
 
     var githubRepo by remember { mutableStateOf(settings.githubRepo) }
     var githubToken by remember { mutableStateOf(settings.githubToken) }
+    var controlCentreUrl by remember { mutableStateOf(settings.controlCentreUrl) }
+    var adminTesterCode by remember { mutableStateOf("") }
 
     var savedBanner by remember { mutableStateOf("") }
     var canInstallUnknownApps by remember { mutableStateOf(ApkInstaller.canRequestPackageInstalls(context)) }
@@ -106,9 +112,12 @@ fun CaregiverScreen(
         canInstallUnknownApps = ApkInstaller.canRequestPackageInstalls(context)
     }
 
-    LaunchedEffect(settings.driveFolderId, settings.driveApiKey) {
+    LaunchedEffect(settings.driveFolderId, settings.driveApiKey, settings.controlCentreUrl) {
         if (folderId.isBlank() && settings.driveFolderId.isNotBlank()) folderId = settings.driveFolderId
         if (apiKey.isBlank() && settings.driveApiKey.isNotBlank()) apiKey = settings.driveApiKey
+        if (controlCentreUrl.isBlank() && settings.controlCentreUrl.isNotBlank()) {
+            controlCentreUrl = settings.controlCentreUrl
+        }
     }
 
     val lastSyncFormatted = remember(settings.lastSyncTimestampMs) {
@@ -379,13 +388,13 @@ fun CaregiverScreen(
                 }
             }
 
-            // 3. Built-in GitHub Releases Updater Section
-            SectionCard(title = "3. Automatic App Updates (GitHub)") {
+            // 3. Built-in App Updates (Control Centre + GitHub Releases)
+            SectionCard(title = "3. Automatic App Updates") {
                 Text(
-                    text = "Installed version: v${BuildConfig.VERSION_NAME} (code ${BuildConfig.VERSION_CODE})",
+                    text = "Installed version: v${BuildConfig.VERSION_NAME} (Channel: ${if (settings.isPrivateTester) "Private Testing" else "Public"})",
                     fontSize = 15.sp,
                     fontWeight = FontWeight.Bold,
-                    color = EldeColors.Navy
+                    color = if (settings.isPrivateTester) EldeColors.PauseAmber else EldeColors.Navy
                 )
 
                 Card(
@@ -439,9 +448,17 @@ fun CaregiverScreen(
                 }
 
                 OutlinedTextField(
+                    value = controlCentreUrl,
+                    onValueChange = { controlCentreUrl = it },
+                    label = { Text("Vercel Control Centre URL (e.g. https://...vercel.app)") },
+                    singleLine = true,
+                    colors = inputColors,
+                    modifier = Modifier.fillMaxWidth()
+                )
+                OutlinedTextField(
                     value = githubRepo,
                     onValueChange = { githubRepo = it },
-                    label = { Text("GitHub Repo (owner/repo)") },
+                    label = { Text("Fallback GitHub Repo (owner/repo)") },
                     singleLine = true,
                     colors = inputColors,
                     modifier = Modifier.fillMaxWidth()
@@ -461,8 +478,8 @@ fun CaregiverScreen(
                 ) {
                     Button(
                         onClick = {
-                            onSaveGitHubConfig(githubRepo, githubToken)
-                            savedBanner = "GitHub updater settings saved."
+                            onSaveGitHubConfig(githubRepo, githubToken, controlCentreUrl)
+                            savedBanner = "Update settings saved."
                         },
                         colors = ButtonDefaults.buttonColors(
                             containerColor = EldeColors.Navy,
@@ -470,11 +487,11 @@ fun CaregiverScreen(
                         ),
                         modifier = Modifier.weight(1f).height(54.dp)
                     ) {
-                        Text("Save GitHub", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text("Save Updates", color = Color.White, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     }
                     Button(
                         onClick = {
-                            onSaveGitHubConfig(githubRepo, githubToken)
+                            onSaveGitHubConfig(githubRepo, githubToken, controlCentreUrl)
                             onCheckUpdateNow()
                         },
                         enabled = !isCheckingUpdate,
@@ -527,6 +544,122 @@ fun CaregiverScreen(
                             fontWeight = FontWeight.Bold
                         )
                     }
+                }
+            }
+
+            // 4. Admin / Private Tester Access (bottom of Caregiver Settings)
+            SectionCard(title = "4. Admin / Private Tester Access") {
+                if (settings.isPrivateTester) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = EldeColors.UpdateBg),
+                        border = BorderStroke(2.dp, EldeColors.PauseAmber),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(6.dp)
+                        ) {
+                            Text(
+                                text = "Linked as Private Tester",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EldeColors.PauseAmber
+                            )
+                            Text(
+                                text = "This phone receives Private Testing builds from your Vercel Control Centre before they are promoted to Public.",
+                                fontSize = 14.sp,
+                                color = EldeColors.TextPrimary
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Button(
+                            onClick = { onCheckUpdateNow() },
+                            enabled = !isCheckingUpdate,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EldeColors.PlayGreen,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.weight(1f).height(52.dp)
+                        ) {
+                            Text(
+                                text = if (isCheckingUpdate) "Checking..." else "Check Beta Update",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onUnlinkPrivateTester()
+                                savedBanner = "Phone switched back to Public channel."
+                            },
+                            border = BorderStroke(2.dp, EldeColors.ErrorText),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.White,
+                                contentColor = EldeColors.ErrorText
+                            ),
+                            modifier = Modifier.weight(1f).height(52.dp)
+                        ) {
+                            Text("Unlink Tester", color = EldeColors.ErrorText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Enter your Vercel Control Centre URL and long unguessable Private Tester Code to link this phone for early beta testing before changes go Public.",
+                        fontSize = 14.sp,
+                        color = EldeColors.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = controlCentreUrl,
+                        onValueChange = { controlCentreUrl = it },
+                        label = { Text("Control Centre URL") },
+                        singleLine = true,
+                        colors = inputColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = adminTesterCode,
+                        onValueChange = { adminTesterCode = it },
+                        label = { Text("Admin / Private Tester Sign-In Code") },
+                        singleLine = true,
+                        colors = inputColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onLinkPrivateTester(controlCentreUrl, adminTesterCode)
+                        },
+                        enabled = !isLinkingTester && controlCentreUrl.isNotBlank() && adminTesterCode.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EldeColors.PauseAmber,
+                            contentColor = Color.White,
+                            disabledContainerColor = EldeColors.DisabledBg,
+                            disabledContentColor = EldeColors.DisabledText
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(54.dp)
+                    ) {
+                        Text(
+                            text = if (isLinkingTester) "Verifying Code..." else "Link Phone as Private Tester",
+                            color = if (!isLinkingTester && controlCentreUrl.isNotBlank() && adminTesterCode.isNotBlank()) Color.White else EldeColors.DisabledText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (testerStatusMessage.isNotBlank()) {
+                    Text(
+                        text = testerStatusMessage,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EldeColors.Navy
+                    )
                 }
             }
 

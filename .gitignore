@@ -38,3 +38,9 @@ captures/
 # OS files
 .DS_Store
 Thumbs.db
+
+# Vercel Control Centre
+control-centre/node_modules/
+control-centre/.next/
+control-centre/.vercel/
+control-centre/.env*.local

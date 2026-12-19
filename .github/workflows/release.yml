@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       version_tag:
-        description: 'Version tag (e.g. v1.0.1)'
+        description: 'Version tag (e.g. v1.2.0 or v1.3.0-beta.1)'
         required: true
 
 permissions:
@@ -30,21 +30,37 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Compute versionName and versionCode
+      - name: Compute versionName, versionCode, and prerelease flag
         id: version
         shell: bash
         run: |
           TAG="${{ github.event.inputs.version_tag || github.ref_name }}"
           CLEAN="${TAG#v}"
-          IFS='.' read -r MAJ MIN PAT <<< "${CLEAN%%-*}"
+          CORE="${CLEAN%%-*}"
+          IFS='.' read -r MAJ MIN PAT <<< "$CORE"
           MAJ=${MAJ:-1}
           MIN=${MIN:-0}
           PAT=${PAT:-0}
-          VCODE=$((MAJ * 10000 + MIN * 100 + PAT))
+
+          if [[ "$CLEAN" == *"-"* ]]; then
+            PRERELEASE="true"
+            SUFFIX="${CLEAN#*-}"
+            # Extract trailing digits (e.g. beta.1 -> 1), clamp 1..98
+            BETA_NUM=$(echo "$SUFFIX" | grep -oE '[0-9]+$' || echo "1")
+            if [ "$BETA_NUM" -lt 1 ]; then BETA_NUM=1; fi
+            if [ "$BETA_NUM" -gt 98 ]; then BETA_NUM=98; fi
+            SLOT=$BETA_NUM
+          else
+            PRERELEASE="false"
+            SLOT=99
+          fi
+
+          VCODE=$((MAJ * 1000000 + MIN * 10000 + PAT * 100 + SLOT))
           echo "tag=$TAG" >> "$GITHUB_OUTPUT"
           echo "name=$CLEAN" >> "$GITHUB_OUTPUT"
           echo "code=$VCODE" >> "$GITHUB_OUTPUT"
-          echo "Building versionName=$CLEAN versionCode=$VCODE"
+          echo "prerelease=$PRERELEASE" >> "$GITHUB_OUTPUT"
+          echo "Building versionName=$CLEAN versionCode=$VCODE prerelease=$PRERELEASE"
 
       - name: Decode Release Keystore (if configured)
         id: signing
@@ -95,6 +111,7 @@ jobs:
         with:
           tag_name: ${{ steps.version.outputs.tag }}
           name: "EldeRadio ${{ steps.version.outputs.tag }}"
+          prerelease: ${{ steps.version.outputs.prerelease == 'true' }}
           generate_release_notes: true
           files: |
             EldeRadio-*.apk

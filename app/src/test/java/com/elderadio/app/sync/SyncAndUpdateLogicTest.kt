@@ -62,14 +62,33 @@ class SyncAndUpdateLogicTest {
     }
 
     @Test
-    fun versionComparator_comparesSemVerProperly() {
+    fun versionComparator_comparesSemVerAndPrereleasesProperly() {
         assertTrue(VersionComparator.isNewer("v1.0.1", "1.0.0"))
         assertTrue(VersionComparator.isNewer("v1.10.0", "1.2.0"))
         assertTrue(VersionComparator.isNewer("2.0.0", "1.9.9"))
+        assertTrue(VersionComparator.isNewer("v1.3.0-beta.1", "1.2.0"))
+        assertTrue(VersionComparator.isNewer("v1.3.0-beta.2", "1.3.0-beta.1"))
+        assertTrue(VersionComparator.isNewer("v1.3.0", "1.3.0-beta.2"))
+        assertFalse(VersionComparator.isNewer("v1.3.0-beta.1", "1.3.0"))
         assertFalse(VersionComparator.isNewer("v1.0.0", "1.0.0"))
         assertFalse(VersionComparator.isNewer("v0.9.9", "1.0.0"))
 
-        assertEquals(10000, VersionComparator.toVersionCode("1.0.0"))
-        assertEquals(10205, VersionComparator.toVersionCode("v1.2.5"))
+        assertEquals(1020099, VersionComparator.toVersionCode("1.2.0"))
+        assertEquals(1030001, VersionComparator.toVersionCode("v1.3.0-beta.1"))
+        assertEquals(1030002, VersionComparator.toVersionCode("v1.3.0-beta.2"))
+        assertEquals(1030099, VersionComparator.toVersionCode("v1.3.0"))
+    }
+
+    @Test
+    fun controlCentreUrl_normalizesCleanly() {
+        assertEquals(
+            "https://elderadio-control.vercel.app",
+            SettingsRepository.normalizeControlCentreUrl("elderadio-control.vercel.app/")
+        )
+        assertEquals(
+            "https://elderadio-control.vercel.app",
+            SettingsRepository.normalizeControlCentreUrl(" https://elderadio-control.vercel.app/// ")
+        )
+        assertEquals("", SettingsRepository.normalizeControlCentreUrl("   "))
     }
 }

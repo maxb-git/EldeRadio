@@ -43,8 +43,8 @@ android {
         applicationId = "com.elderadio.app"
         minSdk = 26
         targetSdk = 35
-        versionCode = propOrEnv("ELDERADIO_VERSION_CODE", "10103").toIntOrNull() ?: 10103
-        versionName = propOrEnv("ELDERADIO_VERSION_NAME", "1.1.3")
+        versionCode = propOrEnv("ELDERADIO_VERSION_CODE", "1020099").toIntOrNull() ?: 1020099
+        versionName = propOrEnv("ELDERADIO_VERSION_NAME", "1.2.0")
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
@@ -62,6 +62,11 @@ android {
             "String",
             "DEFAULT_GITHUB_REPO",
             "\"${propOrEnv("ELDERADIO_GITHUB_REPO", "maxb-git/EldeRadio").escapeForBuildConfig()}\""
+        )
+        buildConfigField(
+            "String",
+            "DEFAULT_CONTROL_CENTRE_URL",
+            "\"${propOrEnv("ELDERADIO_CONTROL_CENTRE_URL", "").escapeForBuildConfig()}\""
         )
     }
 

@@ -63,6 +63,12 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
     private val _isCheckingUpdate = MutableStateFlow(false)
     val isCheckingUpdate: StateFlow<Boolean> = _isCheckingUpdate.asStateFlow()
 
+    private val _testerStatusMessage = MutableStateFlow("")
+    val testerStatusMessage: StateFlow<String> = _testerStatusMessage.asStateFlow()
+
+    private val _isLinkingTester = MutableStateFlow(false)
+    val isLinkingTester: StateFlow<Boolean> = _isLinkingTester.asStateFlow()
+
     fun openBook(bookId: String, autoPlay: Boolean) {
         app.playerController.openBook(bookId, autoPlay)
     }
@@ -121,9 +127,29 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
         }
     }
 
-    fun saveGitHubConfig(repo: String, token: String) {
+    fun saveGitHubConfig(repo: String, token: String, controlCentreUrl: String) {
         viewModelScope.launch {
-            app.settingsRepository.updateGitHubConfig(repo, token)
+            app.settingsRepository.updateGitHubConfig(repo, token, controlCentreUrl)
+        }
+    }
+
+    fun linkPrivateTester(controlCentreUrl: String, code: String) {
+        viewModelScope.launch {
+            _isLinkingTester.value = true
+            _testerStatusMessage.value = ""
+            val result = app.gitHubUpdater.verifyAndLinkPrivateTester(controlCentreUrl, code)
+            _testerStatusMessage.value = result.message
+            _isLinkingTester.value = false
+            if (result.success) {
+                checkUpdateNow()
+            }
+        }
+    }
+
+    fun unlinkPrivateTester() {
+        viewModelScope.launch {
+            app.settingsRepository.unlinkPrivateTester()
+            _testerStatusMessage.value = "Unlinked from Private Testing. Returned to Public channel."
         }
     }
 
@@ -184,6 +210,8 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
     val syncProgress by vm.syncProgress.collectAsState()
     val updateStatus by vm.updateStatusMessage.collectAsState()
     val isCheckingUpdate by vm.isCheckingUpdate.collectAsState()
+    val testerStatus by vm.testerStatusMessage.collectAsState()
+    val isLinkingTester by vm.isLinkingTester.collectAsState()
 
     var currentScreen by remember { mutableStateOf(AppScreen.LIBRARY) }
 
@@ -258,10 +286,14 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
                 syncProgress = syncProgress,
                 updateStatusMessage = updateStatus,
                 isCheckingUpdate = isCheckingUpdate,
+                testerStatusMessage = testerStatus,
+                isLinkingTester = isLinkingTester,
                 onSaveDriveConfig = { f, k -> vm.saveDriveConfig(f, k) },
                 onSaveSyncPrefs = { w, d -> vm.saveSyncPrefs(w, d) },
                 onSaveSleepTimer = { e, s, end, dur -> vm.saveSleepTimer(e, s, end, dur) },
-                onSaveGitHubConfig = { r, t -> vm.saveGitHubConfig(r, t) },
+                onSaveGitHubConfig = { r, t, c -> vm.saveGitHubConfig(r, t, c) },
+                onLinkPrivateTester = { url, code -> vm.linkPrivateTester(url, code) },
+                onUnlinkPrivateTester = { vm.unlinkPrivateTester() },
                 onTriggerSyncNow = { vm.syncNow() },
                 onRescanChapters = { vm.rescanChapters() },
                 onCheckUpdateNow = { vm.checkUpdateNow() },

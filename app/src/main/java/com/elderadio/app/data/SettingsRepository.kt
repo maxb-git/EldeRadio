@@ -13,6 +13,7 @@ import com.elderadio.app.BuildConfig
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import java.util.UUID
 
 private val Context.dataStore: DataStore<Preferences> by preferencesDataStore(name = "elderadio_settings")
 
@@ -21,6 +22,10 @@ data class CaregiverSettings(
     val driveApiKey: String = BuildConfig.DEFAULT_DRIVE_API_KEY,
     val githubRepo: String = BuildConfig.DEFAULT_GITHUB_REPO,
     val githubToken: String = "",
+    val controlCentreUrl: String = BuildConfig.DEFAULT_CONTROL_CENTRE_URL,
+    val releaseChannel: String = CHANNEL_PUBLIC,
+    val privateTesterCode: String = "",
+    val deviceId: String = "",
     val sleepTimerEnabled: Boolean = true,
     /** Minutes from midnight (0..1439). Default 20:00 (8:00 PM) = 1200. */
     val sleepWindowStartMinutes: Int = 20 * 60,
@@ -40,9 +45,17 @@ data class CaregiverSettings(
     val isDriveConfigured: Boolean
         get() = driveFolderId.isNotBlank() && driveApiKey.isNotBlank()
 
+    val isPrivateTester: Boolean
+        get() = releaseChannel == CHANNEL_PRIVATE && privateTesterCode.isNotBlank()
+
     val hasPendingUpdate: Boolean
         get() = pendingUpdateVersionCode > BuildConfig.VERSION_CODE &&
             pendingUpdateApkPath.isNotBlank()
+
+    companion object {
+        const val CHANNEL_PUBLIC = "public"
+        const val CHANNEL_PRIVATE = "private"
+    }
 }
 
 class SettingsRepository(private val context: Context) {
@@ -52,6 +65,10 @@ class SettingsRepository(private val context: Context) {
         val DRIVE_API_KEY = stringPreferencesKey("drive_api_key")
         val GITHUB_REPO = stringPreferencesKey("github_repo")
         val GITHUB_TOKEN = stringPreferencesKey("github_token")
+        val CONTROL_CENTRE_URL = stringPreferencesKey("control_centre_url")
+        val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
+        val PRIVATE_TESTER_CODE = stringPreferencesKey("private_tester_code")
+        val DEVICE_ID = stringPreferencesKey("device_id")
         val SLEEP_TIMER_ENABLED = booleanPreferencesKey("sleep_timer_enabled")
         val SLEEP_WINDOW_START_MINUTES = intPreferencesKey("sleep_window_start_minutes")
         val SLEEP_WINDOW_END_MINUTES = intPreferencesKey("sleep_window_end_minutes")
@@ -73,6 +90,10 @@ class SettingsRepository(private val context: Context) {
             driveApiKey = prefs[Keys.DRIVE_API_KEY] ?: BuildConfig.DEFAULT_DRIVE_API_KEY,
             githubRepo = prefs[Keys.GITHUB_REPO] ?: BuildConfig.DEFAULT_GITHUB_REPO,
             githubToken = prefs[Keys.GITHUB_TOKEN] ?: "",
+            controlCentreUrl = prefs[Keys.CONTROL_CENTRE_URL] ?: BuildConfig.DEFAULT_CONTROL_CENTRE_URL,
+            releaseChannel = prefs[Keys.RELEASE_CHANNEL] ?: CaregiverSettings.CHANNEL_PUBLIC,
+            privateTesterCode = prefs[Keys.PRIVATE_TESTER_CODE] ?: "",
+            deviceId = prefs[Keys.DEVICE_ID] ?: "",
             sleepTimerEnabled = prefs[Keys.SLEEP_TIMER_ENABLED] ?: true,
             sleepWindowStartMinutes = prefs[Keys.SLEEP_WINDOW_START_MINUTES] ?: (20 * 60),
             sleepWindowEndMinutes = prefs[Keys.SLEEP_WINDOW_END_MINUTES] ?: (6 * 60),
@@ -91,6 +112,16 @@ class SettingsRepository(private val context: Context) {
 
     suspend fun getSettings(): CaregiverSettings = settingsFlow.first()
 
+    suspend fun getOrCreateDeviceId(): String {
+        val current = getSettings().deviceId
+        if (current.isNotBlank()) return current
+        val generated = UUID.randomUUID().toString()
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DEVICE_ID] = generated
+        }
+        return generated
+    }
+
     suspend fun updateDriveConfig(folderId: String, apiKey: String) {
         context.dataStore.edit { prefs ->
             prefs[Keys.DRIVE_FOLDER_ID] = extractFolderId(folderId)
@@ -98,10 +129,30 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
-    suspend fun updateGitHubConfig(repo: String, token: String) {
+    suspend fun updateGitHubConfig(repo: String, token: String, controlCentreUrl: String) {
         context.dataStore.edit { prefs ->
             prefs[Keys.GITHUB_REPO] = repo.trim().removePrefix("https://github.com/").removeSuffix(".git").trim('/')
             prefs[Keys.GITHUB_TOKEN] = token.trim()
+            prefs[Keys.CONTROL_CENTRE_URL] = normalizeControlCentreUrl(controlCentreUrl)
+        }
+    }
+
+    suspend fun linkPrivateTester(controlCentreUrl: String, testerCode: String) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CONTROL_CENTRE_URL] = normalizeControlCentreUrl(controlCentreUrl)
+            prefs[Keys.PRIVATE_TESTER_CODE] = testerCode.trim()
+            prefs[Keys.RELEASE_CHANNEL] = CaregiverSettings.CHANNEL_PRIVATE
+        }
+    }
+
+    suspend fun unlinkPrivateTester() {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.RELEASE_CHANNEL] = CaregiverSettings.CHANNEL_PUBLIC
+            prefs.remove(Keys.PRIVATE_TESTER_CODE)
+            prefs.remove(Keys.PENDING_UPDATE_VERSION_NAME)
+            prefs.remove(Keys.PENDING_UPDATE_VERSION_CODE)
+            prefs.remove(Keys.PENDING_UPDATE_APK_PATH)
+            prefs.remove(Keys.PENDING_UPDATE_RELEASE_NOTES)
         }
     }
 
@@ -164,10 +215,7 @@ class SettingsRepository(private val context: Context) {
 
     companion object {
         const val CURRENT_CHAPTER_PARSER_VERSION = 2
-        /**
-         * Accepts either a raw Google Drive folder ID or a full Google Drive folder URL
-         * (e.g. https://drive.google.com/drive/folders/1AbC...xyz?usp=sharing).
-         */
+
         fun extractFolderId(input: String): String {
             val trimmed = input.trim()
             val foldersMatch = Regex("""/folders/([a-zA-Z0-9_-]+)""").find(trimmed)
@@ -175,6 +223,16 @@ class SettingsRepository(private val context: Context) {
             val idParamMatch = Regex("""[?&]id=([a-zA-Z0-9_-]+)""").find(trimmed)
             if (idParamMatch != null) return idParamMatch.groupValues[1]
             return trimmed
+        }
+
+        fun normalizeControlCentreUrl(raw: String): String {
+            val trimmed = raw.trim().trimEnd('/')
+            if (trimmed.isBlank()) return ""
+            return if (trimmed.startsWith("http://") || trimmed.startsWith("https://")) {
+                trimmed
+            } else {
+                "https://$trimmed"
+            }
         }
     }
 }
