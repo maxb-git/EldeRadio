@@ -50,7 +50,10 @@ data class PlaybackState(
     val sleepDurationMinutes: Int = 10,
     val previousSpotBeforeJump: SavedSpot? = null,
     val errorMessage: String? = null
-)
+) {
+    val isPodcast: Boolean
+        get() = bookId?.startsWith("rss_") == true
+}
 
 class AudiobookPlayerController(
     private val context: Context,
@@ -372,6 +375,35 @@ class AudiobookPlayerController(
                 controller.seekTo(target.chapterIndex, target.positionInChapterMs)
             } else {
                 controller.seekTo(0, target.overallPositionMs)
+            }
+            refreshStateFromPlayer()
+            persistCurrentPosition(isFinished = false)
+        }
+    }
+
+    /**
+     * Jumps to a specific timestamp within the currently active chapter/episode (0..chapterDurationMs),
+     * saving the previous spot so she can return to it with one tap.
+     */
+    fun jumpToPositionInCurrentChapter(targetPosInChapterMs: Long) {
+        scope.launch {
+            val controller = ensureController()
+            val book = currentBook ?: return@launch
+            val chapters = book.sortedChapters
+            if (chapters.isEmpty()) return@launch
+
+            recordSpotBeforeJump(book, controller)
+            val (chapterIdx, _) = resolveCurrentChapter(book, controller)
+            val ch = chapters[chapterIdx]
+            val maxDur = ch.durationMs.takeIf { it > 0L }
+                ?: controller.duration.takeIf { it > 0L }
+                ?: Long.MAX_VALUE
+            val clamped = targetPosInChapterMs.coerceIn(0L, maxDur)
+
+            if (book.book.isMultiFile) {
+                controller.seekTo(chapterIdx, clamped)
+            } else {
+                controller.seekTo(0, ch.startMs + clamped)
             }
             refreshStateFromPlayer()
             persistCurrentPosition(isFinished = false)

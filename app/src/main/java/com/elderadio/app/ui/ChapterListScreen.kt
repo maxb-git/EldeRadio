@@ -48,6 +48,7 @@ import com.elderadio.app.media.SleepTimerSchedule
 @Composable
 fun ChapterListScreen(
     bookTitle: String,
+    isPodcast: Boolean = false,
     chapters: List<ChapterEntity>,
     currentChapterIndex: Int,
     onSelectChapter: (Int) -> Unit,
@@ -98,14 +99,14 @@ fun ChapterListScreen(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        text = "Back to Book",
+                        text = if (isPodcast) "Back to Podcast" else "Back to Book",
                         color = Color.White,
                         fontSize = 21.sp,
                         fontWeight = FontWeight.Bold
                     )
                 }
                 Text(
-                    text = "Chapters — $bookTitle",
+                    text = "${if (isPodcast) "Episodes" else "Chapters"} — $bookTitle",
                     color = Color.White,
                     fontSize = 18.sp,
                     fontWeight = FontWeight.SemiBold,
@@ -147,31 +148,35 @@ fun ChapterListScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Column(modifier = Modifier.weight(1f)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    text = "Chapter ${index + 1}",
-                                    fontSize = 16.sp,
-                                    fontWeight = FontWeight.Bold,
-                                    color = EldeColors.Navy
-                                )
-                                if (isCurrent) {
-                                    Spacer(Modifier.width(10.dp))
-                                    Icon(
-                                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                        contentDescription = "Current chapter",
-                                        tint = EldeColors.PlayGreen,
-                                        modifier = Modifier.size(22.dp)
-                                    )
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        text = "CURRENT",
-                                        fontSize = 15.sp,
-                                        fontWeight = FontWeight.ExtraBold,
-                                        color = EldeColors.PlayGreen
-                                    )
+                            if (!isPodcast || isCurrent) {
+                                Row(verticalAlignment = Alignment.CenterVertically) {
+                                    if (!isPodcast) {
+                                        Text(
+                                            text = "Chapter ${index + 1}",
+                                            fontSize = 16.sp,
+                                            fontWeight = FontWeight.Bold,
+                                            color = EldeColors.Navy
+                                        )
+                                    }
+                                    if (isCurrent) {
+                                        if (!isPodcast) Spacer(Modifier.width(10.dp))
+                                        Icon(
+                                            imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                            contentDescription = if (isPodcast) "Current episode" else "Current chapter",
+                                            tint = EldeColors.PlayGreen,
+                                            modifier = Modifier.size(22.dp)
+                                        )
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            text = "CURRENT",
+                                            fontSize = 15.sp,
+                                            fontWeight = FontWeight.ExtraBold,
+                                            color = EldeColors.PlayGreen
+                                        )
+                                    }
                                 }
+                                Spacer(Modifier.height(4.dp))
                             }
-                            Spacer(Modifier.height(4.dp))
                             Text(
                                 text = chapter.title,
                                 fontSize = 21.sp,
@@ -202,9 +207,14 @@ fun ChapterListScreen(
     if (chosen != null) {
         val (idx, title) = chosen
         SafeConfirmDialog(
-            title = if (idx == currentChapterIndex) "Restart Chapter ${idx + 1}?" else "Jump to Chapter ${idx + 1}?",
+            title = when {
+                isPodcast && idx == currentChapterIndex -> "Restart \"$title\"?"
+                isPodcast -> "Play \"$title\"?"
+                idx == currentChapterIndex -> "Restart Chapter ${idx + 1}?"
+                else -> "Jump to Chapter ${idx + 1}?"
+            },
             message = "Play \"$title\" from the beginning? Your previous spot will be saved so you can return to it with one tap.",
-            confirmText = "Yes, Play Chapter ${idx + 1}",
+            confirmText = if (isPodcast) "Yes, Play Episode" else "Yes, Play Chapter ${idx + 1}",
             onConfirm = {
                 pendingChapter = null
                 onSelectChapter(idx)

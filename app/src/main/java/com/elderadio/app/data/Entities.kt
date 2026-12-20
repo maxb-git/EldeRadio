@@ -24,7 +24,10 @@ data class BookEntity(
     val isFinished: Boolean = false,
     val driveModifiedTime: String = "",
     val addedAt: Long = System.currentTimeMillis()
-)
+) {
+    val isPodcast: Boolean
+        get() = id.startsWith("rss_")
+}
 
 @Entity(
     tableName = "chapters",

@@ -79,6 +79,7 @@ fun PlayerScreen(
     onSkipBackward: () -> Unit,
     onSkipForward: () -> Unit,
     onJumpToOverallPosition: (Long) -> Unit,
+    onJumpToPositionInCurrentChapter: (Long) -> Unit,
     onRestartChapter: () -> Unit,
     onSelectChapter: (Int) -> Unit,
     onUndoLastJump: () -> Unit,
@@ -96,6 +97,7 @@ fun PlayerScreen(
     var showJumpDialog by remember { mutableStateOf(false) }
     var pendingChapterAction by remember { mutableStateOf<PendingChapterAction?>(null) }
 
+    val isPodcast = playbackState.isPodcast
     val totalDurationMs = playbackState.totalBookDurationMs.coerceAtLeast(playbackState.chapterDurationMs)
     val overallPositionMs = playbackState.overallPositionMs
     val overallProgress = if (totalDurationMs > 0L) {
@@ -103,7 +105,6 @@ fun PlayerScreen(
     } else {
         0f
     }
-    val overallPercent = (overallProgress * 100f).roundToInt()
 
     val chapterProgress = if (playbackState.chapterDurationMs > 0L) {
         (playbackState.positionInChapterMs.toFloat() / playbackState.chapterDurationMs.toFloat())
@@ -113,6 +114,12 @@ fun PlayerScreen(
     }
     val remainingInChapterMs = (playbackState.chapterDurationMs - playbackState.positionInChapterMs)
         .coerceAtLeast(0L)
+
+    // For podcasts, progress & jumping operate cleanly on the current episode; for books, on the whole book.
+    val displayedPositionMs = if (isPodcast) playbackState.positionInChapterMs else overallPositionMs
+    val displayedDurationMs = if (isPodcast) playbackState.chapterDurationMs else totalDurationMs
+    val displayedProgress = if (isPodcast) chapterProgress else overallProgress
+    val displayedPercent = (displayedProgress * 100f).roundToInt()
 
     val hasNextChapter = playbackState.chapterIndex + 1 < chapters.size
     val nextChapterTitle = chapters.getOrNull(playbackState.chapterIndex + 1)?.title.orEmpty()
@@ -216,8 +223,12 @@ fun PlayerScreen(
                         verticalArrangement = Arrangement.spacedBy(12.dp)
                     ) {
                         Text(
-                            text = "Moved from ${SleepTimerSchedule.formatDuration(prevSpot.overallPositionMs)}" +
-                                if (chapters.size > 1) " (Chapter ${prevSpot.chapterIndex + 1})" else "",
+                            text = if (isPodcast) {
+                                "Moved from ${SleepTimerSchedule.formatDuration(prevSpot.positionInChapterMs)} (${prevSpot.chapterTitle})"
+                            } else {
+                                "Moved from ${SleepTimerSchedule.formatDuration(prevSpot.overallPositionMs)}" +
+                                    if (chapters.size > 1) " (Chapter ${prevSpot.chapterIndex + 1})" else ""
+                            },
                             color = EldeColors.UndoText,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
@@ -315,7 +326,11 @@ fun PlayerScreen(
                         if (chapters.size > 1) {
                             Spacer(Modifier.height(4.dp))
                             Text(
-                                text = "Chapter ${playbackState.chapterIndex + 1} of ${chapters.size}",
+                                text = if (isPodcast) {
+                                    "${chapters.size} episodes available"
+                                } else {
+                                    "Chapter ${playbackState.chapterIndex + 1} of ${chapters.size}"
+                                },
                                 fontSize = 16.sp,
                                 fontWeight = FontWeight.Medium,
                                 color = EldeColors.TextSecondary
@@ -434,10 +449,10 @@ fun PlayerScreen(
                 )
             }
 
-            // Book Progress Card (tapping opens Accidental-Click-Proof Jump Dialog — never seeks on stray tap!)
+            // Book / Episode Progress Card (tapping opens Accidental-Click-Proof Jump Dialog — never seeks on stray tap!)
             Card(
                 onClick = rememberDebouncedClick {
-                    if (totalDurationMs > 0L) showJumpDialog = true
+                    if (displayedDurationMs > 0L) showJumpDialog = true
                 },
                 colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
                 border = BorderStroke(2.dp, EldeColors.CardBorder),
@@ -454,20 +469,24 @@ fun PlayerScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text(
-                            text = if (chapters.size > 1) "Book Progress" else "Progress",
+                            text = when {
+                                isPodcast -> "Episode Progress"
+                                chapters.size > 1 -> "Book Progress"
+                                else -> "Progress"
+                            },
                             color = EldeColors.Navy,
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold
                         )
                         Text(
-                            text = "$overallPercent%",
+                            text = "$displayedPercent%",
                             color = EldeColors.Navy,
                             fontSize = 20.sp,
                             fontWeight = FontWeight.ExtraBold
                         )
                     }
                     LinearProgressIndicator(
-                        progress = { if (chapters.size > 1) overallProgress else chapterProgress },
+                        progress = { displayedProgress },
                         modifier = Modifier
                             .fillMaxWidth()
                             .height(16.dp)
@@ -480,14 +499,14 @@ fun PlayerScreen(
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
                         Text(
-                            text = SleepTimerSchedule.formatDuration(overallPositionMs),
+                            text = SleepTimerSchedule.formatDuration(displayedPositionMs),
                             fontSize = 18.sp,
                             fontWeight = FontWeight.Bold,
                             color = EldeColors.TextPrimary
                         )
                         Text(
-                            text = if (totalDurationMs > 0L) {
-                                val rem = (totalDurationMs - overallPositionMs).coerceAtLeast(0L)
+                            text = if (displayedDurationMs > 0L) {
+                                val rem = (displayedDurationMs - displayedPositionMs).coerceAtLeast(0L)
                                 "${SleepTimerSchedule.formatDuration(rem)} left"
                             } else {
                                 ""
@@ -497,7 +516,7 @@ fun PlayerScreen(
                             color = EldeColors.TextSecondary
                         )
                     }
-                    if (chapters.size > 1 && playbackState.chapterDurationMs > 0L) {
+                    if (!isPodcast && chapters.size > 1 && playbackState.chapterDurationMs > 0L) {
                         Text(
                             text = "This chapter: ${SleepTimerSchedule.formatDuration(playbackState.positionInChapterMs)} • ${SleepTimerSchedule.formatDuration(remainingInChapterMs)} left",
                             fontSize = 15.sp,
@@ -505,7 +524,7 @@ fun PlayerScreen(
                             color = EldeColors.TextSecondary
                         )
                     }
-                    if (totalDurationMs > 0L) {
+                    if (displayedDurationMs > 0L) {
                         Spacer(Modifier.height(2.dp))
                         BigOutlinedButton(
                             text = "Jump to Another Spot",
@@ -518,13 +537,17 @@ fun PlayerScreen(
                 }
             }
 
-            // Accidental-Click-Proof Chapter Controls (Restart Chapter & Next Chapter)
+            // Accidental-Click-Proof Chapter / Episode Controls
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 BigOutlinedButton(
-                    text = if (chapters.size > 1) "Restart Ch." else "Start Over",
+                    text = when {
+                        isPodcast -> "Restart Ep."
+                        chapters.size > 1 -> "Restart Ch."
+                        else -> "Start Over"
+                    },
                     icon = Icons.Rounded.Replay,
                     height = 76.dp,
                     modifier = Modifier.weight(1f),
@@ -532,7 +555,7 @@ fun PlayerScreen(
                 )
                 if (chapters.size > 1) {
                     BigOutlinedButton(
-                        text = "Next Ch.",
+                        text = if (isPodcast) "Next Ep." else "Next Ch.",
                         icon = Icons.Rounded.SkipNext,
                         height = 76.dp,
                         enabled = hasNextChapter,
@@ -549,7 +572,7 @@ fun PlayerScreen(
                 }
             }
 
-            // Inline Chapters List — only shown when the book actually has chapters!
+            // Inline Chapters / Episodes List — only shown when the book/podcast has multiple sections!
             if (chapters.size > 1) {
                 Card(
                     colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
@@ -567,7 +590,7 @@ fun PlayerScreen(
                             verticalAlignment = Alignment.CenterVertically
                         ) {
                             Text(
-                                text = "Chapters (${chapters.size})",
+                                text = if (isPodcast) "Episodes (${chapters.size})" else "Chapters (${chapters.size})",
                                 color = EldeColors.Navy,
                                 fontSize = 21.sp,
                                 fontWeight = FontWeight.Bold
@@ -627,31 +650,35 @@ fun PlayerScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Column(modifier = Modifier.weight(1f)) {
-                                        Row(verticalAlignment = Alignment.CenterVertically) {
-                                            Text(
-                                                text = "Chapter ${index + 1}",
-                                                fontSize = 15.sp,
-                                                fontWeight = FontWeight.Bold,
-                                                color = EldeColors.Navy
-                                            )
-                                            if (isCurrent) {
-                                                Spacer(Modifier.width(8.dp))
-                                                Icon(
-                                                    imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
-                                                    contentDescription = "Current chapter",
-                                                    tint = EldeColors.PlayGreen,
-                                                    modifier = Modifier.size(20.dp)
-                                                )
-                                                Spacer(Modifier.width(4.dp))
-                                                Text(
-                                                    text = "NOW PLAYING",
-                                                    fontSize = 14.sp,
-                                                    fontWeight = FontWeight.ExtraBold,
-                                                    color = EldeColors.PlayGreen
-                                                )
+                                        if (!isPodcast || isCurrent) {
+                                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                                if (!isPodcast) {
+                                                    Text(
+                                                        text = "Chapter ${index + 1}",
+                                                        fontSize = 15.sp,
+                                                        fontWeight = FontWeight.Bold,
+                                                        color = EldeColors.Navy
+                                                    )
+                                                }
+                                                if (isCurrent) {
+                                                    if (!isPodcast) Spacer(Modifier.width(8.dp))
+                                                    Icon(
+                                                        imageVector = Icons.AutoMirrored.Rounded.VolumeUp,
+                                                        contentDescription = if (isPodcast) "Current episode" else "Current chapter",
+                                                        tint = EldeColors.PlayGreen,
+                                                        modifier = Modifier.size(20.dp)
+                                                    )
+                                                    Spacer(Modifier.width(4.dp))
+                                                    Text(
+                                                        text = "NOW PLAYING",
+                                                        fontSize = 14.sp,
+                                                        fontWeight = FontWeight.ExtraBold,
+                                                        color = EldeColors.PlayGreen
+                                                    )
+                                                }
                                             }
+                                            Spacer(Modifier.height(4.dp))
                                         }
-                                        Spacer(Modifier.height(4.dp))
                                         Text(
                                             text = chapter.title,
                                             fontSize = 19.sp,
@@ -683,31 +710,43 @@ fun PlayerScreen(
     }
 
     // Accidental-Click-Proof Progress Jump Dialog
-    if (showJumpDialog && totalDurationMs > 0L) {
+    if (showJumpDialog && displayedDurationMs > 0L) {
         ProgressJumpDialog(
-            currentOverallMs = overallPositionMs,
-            totalDurationMs = totalDurationMs,
-            chapters = chapters,
+            currentOverallMs = displayedPositionMs,
+            totalDurationMs = displayedDurationMs,
+            chapters = if (isPodcast) emptyList() else chapters,
             isMultiFile = playbackState.isMultiFile,
             onConfirmJump = { targetMs ->
                 showJumpDialog = false
-                onJumpToOverallPosition(targetMs)
+                if (isPodcast) {
+                    onJumpToPositionInCurrentChapter(targetMs)
+                } else {
+                    onJumpToOverallPosition(targetMs)
+                }
             },
             onDismiss = { showJumpDialog = false }
         )
     }
 
-    // Accidental-Click-Proof Chapter Confirmation Dialog
+    // Accidental-Click-Proof Chapter / Episode Confirmation Dialog
     when (val action = pendingChapterAction) {
         is PendingChapterAction.RestartCurrent -> {
             SafeConfirmDialog(
-                title = if (chapters.size > 1) "Restart This Chapter?" else "Start From Beginning?",
-                message = if (chapters.size > 1) {
-                    "Go back to the start of \"${playbackState.chapterTitle}\"? You can always tap \"Return Back\" afterward if you change your mind."
-                } else {
-                    "Go back to the very beginning (0:00)? You can always tap \"Return Back\" afterward if you change your mind."
+                title = when {
+                    isPodcast -> "Restart This Episode?"
+                    chapters.size > 1 -> "Restart This Chapter?"
+                    else -> "Start From Beginning?"
                 },
-                confirmText = if (chapters.size > 1) "Yes, Restart Chapter" else "Yes, Start Over",
+                message = when {
+                    isPodcast -> "Go back to the start of \"${playbackState.chapterTitle}\"? You can always tap \"Return Back\" afterward if you change your mind."
+                    chapters.size > 1 -> "Go back to the start of \"${playbackState.chapterTitle}\"? You can always tap \"Return Back\" afterward if you change your mind."
+                    else -> "Go back to the very beginning (0:00)? You can always tap \"Return Back\" afterward if you change your mind."
+                },
+                confirmText = when {
+                    isPodcast -> "Yes, Restart Episode"
+                    chapters.size > 1 -> "Yes, Restart Chapter"
+                    else -> "Yes, Start Over"
+                },
                 onConfirm = {
                     pendingChapterAction = null
                     onRestartChapter()
@@ -717,9 +756,13 @@ fun PlayerScreen(
         }
         is PendingChapterAction.JumpToChapter -> {
             SafeConfirmDialog(
-                title = "Jump to Chapter ${action.index + 1}?",
-                message = "Switch to \"${action.title}\"? Your current spot will be saved so you can return to it with one tap.",
-                confirmText = "Yes, Play Chapter ${action.index + 1}",
+                title = if (isPodcast) "Play \"${action.title}\"?" else "Jump to Chapter ${action.index + 1}?",
+                message = if (isPodcast) {
+                    "Switch to this episode? Your current spot will be saved so you can return to it with one tap."
+                } else {
+                    "Switch to \"${action.title}\"? Your current spot will be saved so you can return to it with one tap."
+                },
+                confirmText = if (isPodcast) "Yes, Play Episode" else "Yes, Play Chapter ${action.index + 1}",
                 onConfirm = {
                     pendingChapterAction = null
                     onSelectChapter(action.index)

@@ -344,15 +344,27 @@ private fun ContinueBookCard(
     val safeOpen = rememberDebouncedClick(onClick = onOpen)
     val isThisBookLoaded = playbackState.bookId == item.book.id
     val isThisBookPlaying = isThisBookLoaded && playbackState.isPlaying
+    val isPodcast = item.book.isPodcast
+    val sortedChapters = item.sortedChapters
+    val chapterCount = sortedChapters.size
+    val activeChapterIdx = (if (isThisBookLoaded) playbackState.chapterIndex else item.book.currentChapterIndex)
+        .coerceIn(0, (chapterCount - 1).coerceAtLeast(0))
+    val activeChapter = sortedChapters.getOrNull(activeChapterIdx)
 
-    val progressFraction = if (isThisBookLoaded && playbackState.totalBookDurationMs > 0L) {
+    val progressFraction = if (isPodcast) {
+        val epPos = if (isThisBookLoaded) playbackState.positionInChapterMs else item.book.positionInChapterMs
+        val epDur = if (isThisBookLoaded && playbackState.chapterDurationMs > 0L) {
+            playbackState.chapterDurationMs
+        } else {
+            activeChapter?.durationMs ?: 0L
+        }
+        if (epDur > 0L) (epPos.toFloat() / epDur.toFloat()).coerceIn(0f, 1f) else 0f
+    } else if (isThisBookLoaded && playbackState.totalBookDurationMs > 0L) {
         (playbackState.overallPositionMs.toFloat() / playbackState.totalBookDurationMs.toFloat()).coerceIn(0f, 1f)
     } else {
         item.progressFraction()
     }
     val percent = (progressFraction * 100f).roundToInt()
-    val chapterCount = item.sortedChapters.size
-    val activeChapterIdx = if (isThisBookLoaded) playbackState.chapterIndex else item.book.currentChapterIndex
     val chapterNum = (activeChapterIdx + 1).coerceIn(1, chapterCount.coerceAtLeast(1))
 
     Card(
@@ -400,14 +412,19 @@ private fun ContinueBookCard(
                         }
                         Spacer(Modifier.height(6.dp))
                         Text(
-                            text = if (chapterCount > 1) {
-                                "Chapter $chapterNum of $chapterCount • $percent%"
-                            } else {
-                                "$percent% listened"
+                            text = when {
+                                isPodcast -> {
+                                    val epName = activeChapter?.title.orEmpty().ifBlank { "Episode $chapterNum" }
+                                    if (percent > 0) "$epName • $percent%" else epName
+                                }
+                                chapterCount > 1 -> "Chapter $chapterNum of $chapterCount • $percent%"
+                                else -> "$percent% listened"
                             },
                             fontSize = 17.sp,
                             fontWeight = FontWeight.SemiBold,
-                            color = EldeColors.Navy
+                            color = EldeColors.Navy,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis
                         )
                         if (isThisBookPlaying && playbackState.sleepTimerActive) {
                             Spacer(Modifier.height(4.dp))
@@ -459,9 +476,19 @@ private fun BookListCard(
     onTogglePlayPause: () -> Unit
 ) {
     val safeOpen = rememberDebouncedClick(onClick = onOpen)
-    val percent = (item.progressFraction() * 100f).roundToInt()
-    val chapterCount = item.sortedChapters.size
-    val chapterNum = (item.book.currentChapterIndex + 1).coerceIn(1, chapterCount.coerceAtLeast(1))
+    val isPodcast = item.book.isPodcast
+    val sortedChapters = item.sortedChapters
+    val chapterCount = sortedChapters.size
+    val activeChapterIdx = item.book.currentChapterIndex.coerceIn(0, (chapterCount - 1).coerceAtLeast(0))
+    val activeChapter = sortedChapters.getOrNull(activeChapterIdx)
+    val chapterNum = (activeChapterIdx + 1).coerceIn(1, chapterCount.coerceAtLeast(1))
+    val cardProgress = if (isPodcast) {
+        val epDur = activeChapter?.durationMs ?: 0L
+        if (epDur > 0L) (item.book.positionInChapterMs.toFloat() / epDur.toFloat()).coerceIn(0f, 1f) else 0f
+    } else {
+        item.progressFraction()
+    }
+    val percent = (cardProgress * 100f).roundToInt()
 
     Card(
         colors = CardDefaults.cardColors(containerColor = EldeColors.Surface),
@@ -523,6 +550,14 @@ private fun BookListCard(
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = when {
+                            isPodcast -> {
+                                val epName = activeChapter?.title.orEmpty()
+                                when {
+                                    epName.isNotBlank() && item.book.lastPlayedAt > 0L -> "$epName • $percent%"
+                                    epName.isNotBlank() -> "Latest: $epName ($chapterCount episodes)"
+                                    else -> "$chapterCount episodes"
+                                }
+                            }
                             item.book.isFinished -> "Finished"
                             item.book.lastPlayedAt == 0L && chapterCount > 1 -> "$chapterCount chapters • New"
                             item.book.lastPlayedAt == 0L -> "New book"
@@ -531,12 +566,14 @@ private fun BookListCard(
                         },
                         fontSize = 16.sp,
                         fontWeight = FontWeight.SemiBold,
-                        color = EldeColors.Navy
+                        color = EldeColors.Navy,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
                     )
                     if (percent > 0 && !item.book.isFinished) {
                         Spacer(Modifier.height(8.dp))
                         LinearProgressIndicator(
-                            progress = { item.progressFraction() },
+                            progress = { cardProgress },
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .height(8.dp)

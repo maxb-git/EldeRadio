@@ -81,6 +81,7 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
     fun skipBackward() = app.playerController.skipBackward(30)
     fun skipForward() = app.playerController.skipForward(30)
     fun jumpToOverallPosition(targetMs: Long) = app.playerController.jumpToOverallPosition(targetMs)
+    fun jumpToPositionInCurrentChapter(targetMs: Long) = app.playerController.jumpToPositionInCurrentChapter(targetMs)
     fun restartCurrentChapter() = app.playerController.restartCurrentChapter()
     fun selectChapter(index: Int) = app.playerController.selectChapter(index, autoPlay = true)
     fun undoLastJump() = app.playerController.undoLastJump()
@@ -271,6 +272,7 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
                 onSkipBackward = { vm.skipBackward() },
                 onSkipForward = { vm.skipForward() },
                 onJumpToOverallPosition = { targetMs -> vm.jumpToOverallPosition(targetMs) },
+                onJumpToPositionInCurrentChapter = { targetMs -> vm.jumpToPositionInCurrentChapter(targetMs) },
                 onRestartChapter = { vm.restartCurrentChapter() },
                 onSelectChapter = { idx -> vm.selectChapter(idx) },
                 onUndoLastJump = { vm.undoLastJump() },
@@ -284,6 +286,7 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
         AppScreen.CHAPTERS -> {
             ChapterListScreen(
                 bookTitle = playbackState.bookTitle,
+                isPodcast = playbackState.isPodcast,
                 chapters = activeBookWithChapters?.sortedChapters.orEmpty(),
                 currentChapterIndex = playbackState.chapterIndex,
                 onSelectChapter = { idx ->
