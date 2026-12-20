@@ -90,10 +90,11 @@ jobs:
           ELDERADIO_KEY_PASSWORD: ${{ secrets.ELDERADIO_KEY_PASSWORD }}
         run: |
           if [ "${{ steps.signing.outputs.signed }}" = "true" ]; then
-            ./gradlew assembleRelease \
+            ./gradlew assembleRelease bundleRelease \
               -PELDERADIO_VERSION_NAME="${{ steps.version.outputs.name }}" \
               -PELDERADIO_VERSION_CODE="${{ steps.version.outputs.code }}"
             cp app/build/outputs/apk/release/app-release.apk "EldeRadio-${{ steps.version.outputs.name }}-release.apk"
+            cp app/build/outputs/bundle/release/app-release.aab "EldeRadio-${{ steps.version.outputs.name }}-release.aab"
           else
             ./gradlew assembleDebug \
               -PELDERADIO_VERSION_NAME="${{ steps.version.outputs.name }}" \
@@ -116,3 +117,4 @@ jobs:
           files: |
             EldeRadio-*.apk
             EldeRadio-*.apk.sha256
+            EldeRadio-*.aab

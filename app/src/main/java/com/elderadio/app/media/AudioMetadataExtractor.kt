@@ -10,6 +10,11 @@ object AudioMetadataExtractor {
     val SUPPORTED_AUDIO_EXTENSIONS = setOf("mp3", "m4a", "m4b")
     val SUPPORTED_IMAGE_EXTENSIONS = setOf("jpg", "jpeg", "png", "webp")
 
+    private val genericTitleRegex = Regex(
+        """^(track|chapter|part|disc|cd|audio)?\s*\d{1,3}$""",
+        RegexOption.IGNORE_CASE
+    )
+
     fun isAudioFile(name: String): Boolean {
         val ext = name.substringAfterLast('.', "").lowercase()
         return ext in SUPPORTED_AUDIO_EXTENSIONS
@@ -18,6 +23,48 @@ object AudioMetadataExtractor {
     fun isImageFile(name: String): Boolean {
         val ext = name.substringAfterLast('.', "").lowercase()
         return ext in SUPPORTED_IMAGE_EXTENSIONS
+    }
+
+    /**
+     * Chooses the most recognizable, specific book title for a single-file audiobook (.m4b/.m4a/.mp3).
+     * Prefers `Title` (e.g. "HP2 - The Chamber of Secrets") over `Album` (which is often a series
+     * name like "Harry Potter (Stephen Fry)"), unless `Title` is blank or a generic track number.
+     */
+    fun chooseSingleFileTitle(
+        metaTitle: String,
+        metaAlbum: String,
+        fileNameWithoutExt: String
+    ): String {
+        val t = metaTitle.trim()
+        val a = metaAlbum.trim()
+        return when {
+            t.isNotBlank() && !genericTitleRegex.matches(t) -> t
+            a.isNotBlank() -> a
+            t.isNotBlank() -> t
+            else -> cleanDisplayName(fileNameWithoutExt)
+        }
+    }
+
+    /**
+     * Formats author/narrator metadata cleanly, preferring Artist/Author over Album Artist
+     * and combining them when distinct (e.g. "J.K. Rowling • Stephen Fry").
+     */
+    fun chooseDisplayAuthor(
+        artist: String,
+        albumArtist: String,
+        author: String
+    ): String {
+        val primary = artist.trim().ifBlank { author.trim() }.ifBlank { albumArtist.trim() }
+        val secondary = albumArtist.trim()
+        return if (primary.isNotBlank() &&
+            secondary.isNotBlank() &&
+            !primary.equals(secondary, ignoreCase = true) &&
+            !primary.contains(secondary, ignoreCase = true)
+        ) {
+            "$primary • $secondary"
+        } else {
+            primary
+        }
     }
 
     /**
@@ -33,7 +80,11 @@ object AudioMetadataExtractor {
     ): Pair<BookEntity, List<ChapterEntity>> {
         val meta = readBasicMetadata(audioFile)
         val durationMs = meta.durationMs.coerceAtLeast(0L)
-        val title = meta.album.ifBlank { meta.title }.ifBlank { cleanDisplayName(audioFile.nameWithoutExtension) }
+        val title = chooseSingleFileTitle(
+            metaTitle = meta.title,
+            metaAlbum = meta.album,
+            fileNameWithoutExt = audioFile.nameWithoutExtension
+        )
         val author = meta.author
 
         val coverPath = saveEmbeddedArtIfNeeded(audioFile, bookDirectory)
@@ -105,7 +156,6 @@ object AudioMetadataExtractor {
     ): Pair<BookEntity, List<ChapterEntity>> {
         val sortedFiles = audioFiles.sortedWith(compareBy(NaturalSortComparator) { it.name })
         if (sortedFiles.size == 1) {
-            // Single audio file inside a folder: parse embedded chapters, use folder name/cover if better
             val (singleBook, singleChapters) = extractSingleFileBook(
                 bookId = bookId,
                 audioFile = sortedFiles.first(),
@@ -176,12 +226,12 @@ object AudioMetadataExtractor {
             retriever.setDataSource(file.absolutePath)
             val title = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_TITLE).orEmpty().trim()
             val album = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUM).orEmpty().trim()
-            val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST)
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST)
-                ?: retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_AUTHOR)
-                ?: ""
+            val artist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ARTIST).orEmpty().trim()
+            val albumArtist = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_ALBUMARTIST).orEmpty().trim()
+            val authorTag = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_AUTHOR).orEmpty().trim()
+            val displayAuthor = chooseDisplayAuthor(artist = artist, albumArtist = albumArtist, author = authorTag)
             val duration = retriever.extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull() ?: 0L
-            BasicAudioMeta(title = title, album = album, author = artist.trim(), durationMs = duration)
+            BasicAudioMeta(title = title, album = album, author = displayAuthor, durationMs = duration)
         } catch (_: Exception) {
             BasicAudioMeta()
         } finally {
@@ -191,21 +241,34 @@ object AudioMetadataExtractor {
 
     private fun saveEmbeddedArtIfNeeded(audioFile: File, bookDirectory: File): String? {
         val existingCover = File(bookDirectory, "_embedded_cover.jpg")
-        if (existingCover.exists() && existingCover.length() > 0) return existingCover.absolutePath
+        if (existingCover.exists() && existingCover.length() > 32) return existingCover.absolutePath
 
+        var pic: ByteArray? = null
         val retriever = MediaMetadataRetriever()
-        return try {
+        try {
             retriever.setDataSource(audioFile.absolutePath)
-            val pic = retriever.embeddedPicture ?: return null
-            if (pic.isEmpty()) return null
-            bookDirectory.mkdirs()
-            existingCover.writeBytes(pic)
-            existingCover.absolutePath
+            pic = retriever.embeddedPicture
         } catch (_: Exception) {
-            null
+            pic = null
         } finally {
             runCatching { retriever.release() }
         }
+
+        // Direct binary fallback for MP4/M4B 'covr' and MP3 'APIC' when MediaMetadataRetriever returns null
+        if (pic == null || pic.size <= 32) {
+            pic = when (audioFile.extension.lowercase()) {
+                "m4b", "m4a" -> Mp4ChapterParser.extractCoverArt(audioFile)
+                "mp3" -> Mp3ChapterParser.extractCoverArt(audioFile)
+                else -> null
+            }
+        }
+
+        if (pic == null || pic.size <= 32) return null
+        return runCatching {
+            bookDirectory.mkdirs()
+            existingCover.writeBytes(pic)
+            existingCover.absolutePath
+        }.getOrNull()
     }
 
     private fun findCoverImageInDir(dir: File): String? {

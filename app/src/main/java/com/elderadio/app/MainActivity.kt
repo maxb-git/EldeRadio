@@ -69,6 +69,12 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
     private val _isLinkingTester = MutableStateFlow(false)
     val isLinkingTester: StateFlow<Boolean> = _isLinkingTester.asStateFlow()
 
+    private val _remoteProfileStatusMessage = MutableStateFlow("")
+    val remoteProfileStatusMessage: StateFlow<String> = _remoteProfileStatusMessage.asStateFlow()
+
+    private val _isLinkingRemoteProfile = MutableStateFlow(false)
+    val isLinkingRemoteProfile: StateFlow<Boolean> = _isLinkingRemoteProfile.asStateFlow()
+
     fun openBook(bookId: String, autoPlay: Boolean) {
         app.playerController.openBook(bookId, autoPlay)
     }
@@ -118,7 +124,61 @@ class EldeRadioViewModel(private val app: EldeRadioApplication) : ViewModel() {
     fun saveSyncPrefs(wifiOnly: Boolean, deleteRemoved: Boolean) {
         viewModelScope.launch {
             app.settingsRepository.updateSyncPreferences(wifiOnly, deleteRemoved)
-            DailySyncWorker.scheduleDailySync(app, wifiOnly)
+            val s = app.settingsRepository.getSettings()
+            DailySyncWorker.scheduleDailySync(
+                context = app,
+                wifiOnly = wifiOnly,
+                syncHour = s.dailySyncHour,
+                syncMinute = s.dailySyncMinute,
+                replaceExisting = true
+            )
+        }
+    }
+
+    fun saveDailySyncTime(hour: Int, minute: Int) {
+        viewModelScope.launch {
+            app.settingsRepository.updateDailySyncTime(hour, minute)
+            val s = app.settingsRepository.getSettings()
+            DailySyncWorker.scheduleDailySync(
+                context = app,
+                wifiOnly = s.wifiOnlySync,
+                syncHour = hour,
+                syncMinute = minute,
+                replaceExisting = true
+            )
+        }
+    }
+
+    fun pairRemoteProfile(portalUrl: String, profileId: String, syncCode: String) {
+        viewModelScope.launch {
+            _isLinkingRemoteProfile.value = true
+            _remoteProfileStatusMessage.value = ""
+            val count = books.value.size
+            val res = app.remoteCaregiverClient.pairWithProfile(portalUrl, profileId, syncCode, count)
+            _remoteProfileStatusMessage.value = res.message
+            _isLinkingRemoteProfile.value = false
+            if (res.success) {
+                DailySyncWorker.enqueueImmediateSync(app)
+            }
+        }
+    }
+
+    fun syncRemoteProfileNow() {
+        viewModelScope.launch {
+            _isLinkingRemoteProfile.value = true
+            val res = app.remoteCaregiverClient.syncLinkedProfile(bookCount = books.value.size)
+            _remoteProfileStatusMessage.value = res.message
+            _isLinkingRemoteProfile.value = false
+            if (res.success && res.configChanged) {
+                DailySyncWorker.enqueueImmediateSync(app)
+            }
+        }
+    }
+
+    fun unlinkRemoteProfile() {
+        viewModelScope.launch {
+            app.settingsRepository.unlinkRemoteProfile()
+            _remoteProfileStatusMessage.value = "Unlinked from Remote Caregiver Portal."
         }
     }
 
@@ -227,6 +287,8 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
     val isCheckingUpdate by vm.isCheckingUpdate.collectAsState()
     val testerStatus by vm.testerStatusMessage.collectAsState()
     val isLinkingTester by vm.isLinkingTester.collectAsState()
+    val remoteProfileStatus by vm.remoteProfileStatusMessage.collectAsState()
+    val isLinkingRemoteProfile by vm.isLinkingRemoteProfile.collectAsState()
 
     var currentScreen by remember { mutableStateOf(AppScreen.LIBRARY) }
 
@@ -305,8 +367,14 @@ private fun EldeRadioApp(vm: EldeRadioViewModel) {
                 isCheckingUpdate = isCheckingUpdate,
                 testerStatusMessage = testerStatus,
                 isLinkingTester = isLinkingTester,
+                remoteProfileStatusMessage = remoteProfileStatus,
+                isLinkingRemoteProfile = isLinkingRemoteProfile,
                 onSaveDriveConfig = { f, k -> vm.saveDriveConfig(f, k) },
                 onSaveSyncPrefs = { w, d -> vm.saveSyncPrefs(w, d) },
+                onSaveDailySyncTime = { h, m -> vm.saveDailySyncTime(h, m) },
+                onPairRemoteProfile = { url, id, code -> vm.pairRemoteProfile(url, id, code) },
+                onSyncRemoteProfileNow = { vm.syncRemoteProfileNow() },
+                onUnlinkRemoteProfile = { vm.unlinkRemoteProfile() },
                 onAddPodcastFeed = { u, t, n -> vm.addPodcastFeed(u, t, n) },
                 onRemovePodcastFeed = { id -> vm.removePodcastFeed(id) },
                 onSaveSleepTimer = { e, s, end, dur -> vm.saveSleepTimer(e, s, end, dur) },

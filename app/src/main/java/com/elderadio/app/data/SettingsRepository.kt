@@ -38,6 +38,12 @@ data class CaregiverSettings(
     val releaseChannel: String = CHANNEL_PUBLIC,
     val privateTesterCode: String = "",
     val deviceId: String = "",
+    val remoteProfileId: String = "",
+    val remoteSyncCode: String = "",
+    val remoteProfileName: String = "",
+    val lastRemoteConfigVersion: Int = 0,
+    val dailySyncHour: Int = com.elderadio.app.sync.DailySyncSchedule.DEFAULT_SYNC_HOUR,
+    val dailySyncMinute: Int = com.elderadio.app.sync.DailySyncSchedule.DEFAULT_SYNC_MINUTE,
     val sleepTimerEnabled: Boolean = true,
     /** Minutes from midnight (0..1439). Default 20:00 (8:00 PM) = 1200. */
     val sleepWindowStartMinutes: Int = 20 * 60,
@@ -61,6 +67,9 @@ data class CaregiverSettings(
     val isPrivateTester: Boolean
         get() = releaseChannel == CHANNEL_PRIVATE && privateTesterCode.isNotBlank()
 
+    val isRemoteCaregiverLinked: Boolean
+        get() = controlCentreUrl.isNotBlank() && remoteProfileId.isNotBlank() && remoteSyncCode.isNotBlank()
+
     val hasPendingUpdate: Boolean
         get() = pendingUpdateVersionCode > BuildConfig.VERSION_CODE &&
             pendingUpdateApkPath.isNotBlank()
@@ -82,6 +91,12 @@ class SettingsRepository(private val context: Context) {
         val RELEASE_CHANNEL = stringPreferencesKey("release_channel")
         val PRIVATE_TESTER_CODE = stringPreferencesKey("private_tester_code")
         val DEVICE_ID = stringPreferencesKey("device_id")
+        val REMOTE_PROFILE_ID = stringPreferencesKey("remote_profile_id")
+        val REMOTE_SYNC_CODE = stringPreferencesKey("remote_sync_code")
+        val REMOTE_PROFILE_NAME = stringPreferencesKey("remote_profile_name")
+        val LAST_REMOTE_CONFIG_VERSION = intPreferencesKey("last_remote_config_version")
+        val DAILY_SYNC_HOUR = intPreferencesKey("daily_sync_hour")
+        val DAILY_SYNC_MINUTE = intPreferencesKey("daily_sync_minute")
         val SLEEP_TIMER_ENABLED = booleanPreferencesKey("sleep_timer_enabled")
         val SLEEP_WINDOW_START_MINUTES = intPreferencesKey("sleep_window_start_minutes")
         val SLEEP_WINDOW_END_MINUTES = intPreferencesKey("sleep_window_end_minutes")
@@ -110,6 +125,12 @@ class SettingsRepository(private val context: Context) {
             releaseChannel = prefs[Keys.RELEASE_CHANNEL] ?: CaregiverSettings.CHANNEL_PUBLIC,
             privateTesterCode = prefs[Keys.PRIVATE_TESTER_CODE] ?: "",
             deviceId = prefs[Keys.DEVICE_ID] ?: "",
+            remoteProfileId = prefs[Keys.REMOTE_PROFILE_ID] ?: "",
+            remoteSyncCode = prefs[Keys.REMOTE_SYNC_CODE] ?: "",
+            remoteProfileName = prefs[Keys.REMOTE_PROFILE_NAME] ?: "",
+            lastRemoteConfigVersion = prefs[Keys.LAST_REMOTE_CONFIG_VERSION] ?: 0,
+            dailySyncHour = prefs[Keys.DAILY_SYNC_HOUR] ?: com.elderadio.app.sync.DailySyncSchedule.DEFAULT_SYNC_HOUR,
+            dailySyncMinute = prefs[Keys.DAILY_SYNC_MINUTE] ?: com.elderadio.app.sync.DailySyncSchedule.DEFAULT_SYNC_MINUTE,
             sleepTimerEnabled = prefs[Keys.SLEEP_TIMER_ENABLED] ?: true,
             sleepWindowStartMinutes = prefs[Keys.SLEEP_WINDOW_START_MINUTES] ?: (20 * 60),
             sleepWindowEndMinutes = prefs[Keys.SLEEP_WINDOW_END_MINUTES] ?: (6 * 60),
@@ -194,6 +215,73 @@ class SettingsRepository(private val context: Context) {
         }
     }
 
+    suspend fun updateDailySyncTime(hour: Int, minute: Int) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.DAILY_SYNC_HOUR] = hour.coerceIn(0, 23)
+            prefs[Keys.DAILY_SYNC_MINUTE] = minute.coerceIn(0, 59)
+        }
+    }
+
+    suspend fun linkRemoteProfile(
+        controlCentreUrl: String,
+        profileId: String,
+        syncCode: String,
+        displayName: String
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.CONTROL_CENTRE_URL] = normalizeControlCentreUrl(controlCentreUrl)
+            prefs[Keys.REMOTE_PROFILE_ID] = profileId.trim().lowercase()
+            prefs[Keys.REMOTE_SYNC_CODE] = syncCode.trim()
+            prefs[Keys.REMOTE_PROFILE_NAME] = displayName.trim()
+        }
+    }
+
+    suspend fun unlinkRemoteProfile() {
+        context.dataStore.edit { prefs ->
+            prefs.remove(Keys.REMOTE_PROFILE_ID)
+            prefs.remove(Keys.REMOTE_SYNC_CODE)
+            prefs.remove(Keys.REMOTE_PROFILE_NAME)
+            prefs.remove(Keys.LAST_REMOTE_CONFIG_VERSION)
+        }
+    }
+
+    suspend fun applyRemoteCaregiverConfig(
+        displayName: String,
+        configVersion: Int,
+        driveFolderId: String,
+        driveApiKey: String,
+        wifiOnlySync: Boolean,
+        deleteRemovedBooks: Boolean,
+        dailySyncHour: Int,
+        dailySyncMinute: Int,
+        sleepTimerEnabled: Boolean,
+        sleepWindowStartMinutes: Int,
+        sleepWindowEndMinutes: Int,
+        sleepDurationMinutes: Int,
+        podcastFeeds: List<PodcastFeedConfig>
+    ) {
+        context.dataStore.edit { prefs ->
+            prefs[Keys.REMOTE_PROFILE_NAME] = displayName.trim()
+            prefs[Keys.LAST_REMOTE_CONFIG_VERSION] = configVersion
+            // Only overwrite Drive credentials if configured remotely (so blank remote fields don't wipe local setup)
+            if (driveFolderId.isNotBlank()) {
+                prefs[Keys.DRIVE_FOLDER_ID] = extractFolderId(driveFolderId)
+            }
+            if (driveApiKey.isNotBlank()) {
+                prefs[Keys.DRIVE_API_KEY] = driveApiKey.trim()
+            }
+            prefs[Keys.WIFI_ONLY_SYNC] = wifiOnlySync
+            prefs[Keys.DELETE_REMOVED_BOOKS] = deleteRemovedBooks
+            prefs[Keys.DAILY_SYNC_HOUR] = dailySyncHour.coerceIn(0, 23)
+            prefs[Keys.DAILY_SYNC_MINUTE] = dailySyncMinute.coerceIn(0, 59)
+            prefs[Keys.SLEEP_TIMER_ENABLED] = sleepTimerEnabled
+            prefs[Keys.SLEEP_WINDOW_START_MINUTES] = sleepWindowStartMinutes.coerceIn(0, 1439)
+            prefs[Keys.SLEEP_WINDOW_END_MINUTES] = sleepWindowEndMinutes.coerceIn(0, 1439)
+            prefs[Keys.SLEEP_DURATION_MINUTES] = sleepDurationMinutes.coerceIn(1, 180)
+            prefs[Keys.PODCAST_FEEDS_JSON] = json.encodeToString(podcastFeeds)
+        }
+    }
+
     suspend fun recordSyncResult(timestampMs: Long, summary: String) {
         context.dataStore.edit { prefs ->
             prefs[Keys.LAST_SYNC_TIMESTAMP_MS] = timestampMs
@@ -260,7 +348,7 @@ class SettingsRepository(private val context: Context) {
     }
 
     companion object {
-        const val CURRENT_CHAPTER_PARSER_VERSION = 2
+        const val CURRENT_CHAPTER_PARSER_VERSION = 3
 
         fun normalizeFeedUrl(raw: String): String {
             val trimmed = raw.trim()

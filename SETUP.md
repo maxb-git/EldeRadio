@@ -98,3 +98,33 @@ GitHub Actions (`.github/workflows/release.yml`) will automatically:
 3. Publish a GitHub Release tagged `v1.0.1`.
 
 Within 24 hours (on her next daily sync), EldeRadio downloads the verified APK in the background and shows a calm **"New App Update Ready — Tap to Update"** button at the top of **My Books** (hidden during night hours so it never disturbs bedtime listening). One tap on **Update** installs it while keeping all her books, playback positions, and Drive settings intact!
+
+---
+
+## Step 6: Remote Caregiver Portal (For You, Your Father & Family)
+
+Your Vercel Control Centre (`control-centre/`) includes a **Listener Phones & Remote Settings** portal where multiple caregivers can remotely manage Grandma's phone without visiting:
+
+1. In Vercel → **Project Settings → Environment Variables**, optionally add:
+   - `CAREGIVER_PASSWORDS` — comma-separated passwords for family caregivers (e.g. your father). Caregivers can manage listener profiles, podcasts, sleep timers, and 2:00 AM nightly sync without seeing admin release controls.
+   - *(All Drive API keys, folder IDs, and sync codes are encrypted with AES-256-GCM before being saved to `listener-profiles.enc.json`, so zero secrets are readable in your public GitHub repo.)*
+2. Sign into your Vercel Caregiver Portal → click **+ Create Listener Profile** (e.g. `Grandma's Phone`).
+3. On her phone (one-time), open Caregiver Settings → **5. Remote Caregiver Portal Link** → enter the Portal URL, **Profile ID**, and **Sync Key** → tap **Link to Caregiver Portal**.
+4. From then on, any caregiver can add/remove podcasts, edit Drive settings, or adjust her sleep timer & 2:00 AM sync from any browser — her phone silently pulls changes automatically!
+
+---
+
+## Step 7 (Optional): Silent Zero-Tap App Updates via Google Play Internal Testing
+
+If you want Android app updates to install **100% silently overnight with zero popups or taps** (and to prepare for future commercial publishing):
+
+1. Register a [Google Play Developer](https://play.google.com/console) account (one-time \$25 / ~£20 fee).
+2. Click **Create app** → name it **EldeRadio** → choose App / Free.
+3. In the left menu, go to **Testing → Internal testing** (no public Play Store review delay and no 12-tester minimum!).
+4. Under **Testers**, create an email list containing your grandmother's Gmail address (and yours), and copy the **Join on Android / Web** link.
+5. Under **Releases → Create new release**, upload the signed **`EldeRadio-<version>-release.aab`** file attached to every GitHub Release → click **Next → Start rollout to Internal testing**.
+6. Send her the Play Store invite link once (or open it on her phone during your next visit) → tap **Accept invite → Download on Google Play → Install**.
+   *(If a sideloaded APK is already installed with a different Play App Signing key, uninstall the sideloaded copy once before installing from Google Play.)*
+
+From that point forward, whenever you upload a new `.aab` to Internal Testing, **Google Play automatically updates EldeRadio in the background with zero interaction from her**, while your Vercel Caregiver Portal & 2:00 AM nightly sync silently keep her podcasts, settings, and audiobooks up to date!
+

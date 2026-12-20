@@ -7,6 +7,7 @@ import com.elderadio.app.media.AudiobookPlayerController
 import com.elderadio.app.sync.BookSyncEngine
 import com.elderadio.app.sync.DailySyncWorker
 import com.elderadio.app.sync.PodcastSyncEngine
+import com.elderadio.app.sync.RemoteCaregiverClient
 import com.elderadio.app.update.GitHubUpdater
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,8 @@ class EldeRadioApplication : Application() {
     lateinit var syncEngine: BookSyncEngine
         private set
     lateinit var podcastSyncEngine: PodcastSyncEngine
+        private set
+    lateinit var remoteCaregiverClient: RemoteCaregiverClient
         private set
     lateinit var gitHubUpdater: GitHubUpdater
         private set
@@ -49,6 +52,10 @@ class EldeRadioApplication : Application() {
             bookDao = database.bookDao(),
             settingsRepository = settingsRepository
         )
+        remoteCaregiverClient = RemoteCaregiverClient(
+            context = this,
+            settingsRepository = settingsRepository
+        )
         gitHubUpdater = GitHubUpdater(
             context = this,
             settingsRepository = settingsRepository
@@ -59,7 +66,23 @@ class EldeRadioApplication : Application() {
             if (settings.lastIndexedParserVersion < SettingsRepository.CURRENT_CHAPTER_PARSER_VERSION) {
                 syncEngine.rescanLocalBooks()
             }
-            DailySyncWorker.scheduleDailySync(this@EldeRadioApplication, settings.wifiOnlySync)
+            DailySyncWorker.scheduleDailySync(
+                context = this@EldeRadioApplication,
+                wifiOnly = settings.wifiOnlySync,
+                syncHour = settings.dailySyncHour,
+                syncMinute = settings.dailySyncMinute,
+                replaceExisting = false
+            )
+
+            // If linked to the remote Caregiver Portal, silently pull any remote changes on launch
+            if (settings.isRemoteCaregiverLinked) {
+                val count = database.bookDao().getAllBooks().size
+                val remoteRes = remoteCaregiverClient.syncLinkedProfile(bookCount = count)
+                if (remoteRes.success && remoteRes.configChanged) {
+                    DailySyncWorker.enqueueImmediateSync(this@EldeRadioApplication)
+                    return@launch
+                }
+            }
 
             // If it has been more than 24 hours since the last sync, kick off a background sync politely
             val dayMs = 24L * 60L * 60L * 1000L

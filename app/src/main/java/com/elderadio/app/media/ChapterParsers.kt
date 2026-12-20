@@ -132,6 +132,36 @@ object Mp4ChapterParser {
         return emptyList()
     }
 
+    /**
+     * Direct binary fallback for extracting embedded cover artwork (`moov -> udta -> meta -> ilst -> covr -> data`)
+     * from `.m4b` / `.m4a` files when Android's MediaMetadataRetriever fails to read it.
+     */
+    fun extractCoverArt(file: File): ByteArray? {
+        if (!file.exists() || !file.isFile || file.length() < 32) return null
+        return runCatching {
+            RandomAccessFile(file, "r").use { raf ->
+                val fileSize = raf.length()
+                val moov = findChildBox(raf, 0L, fileSize, "moov") ?: return null
+                val udta = findChildBox(raf, moov.dataOffset, moov.endOffset, "udta") ?: return null
+                val meta = findChildBox(raf, udta.dataOffset, udta.endOffset, "meta") ?: return null
+                if (meta.dataSize <= 4) return null
+                // Some encoders write 'meta' as a FullBox (4-byte version/flags), others omit it — check both!
+                val ilst = findChildBox(raf, meta.dataOffset + 4, meta.endOffset, "ilst")
+                    ?: findChildBox(raf, meta.dataOffset, meta.endOffset, "ilst")
+                    ?: return null
+                val covr = findChildBox(raf, ilst.dataOffset, ilst.endOffset, "covr") ?: return null
+                val dataBox = findChildBox(raf, covr.dataOffset, covr.endOffset, "data") ?: return null
+                // 'data' box has 8-byte header (4-byte type indicator + 4-byte locale) before image bytes
+                val imgLen = dataBox.dataSize - 8L
+                if (imgLen <= 32L || imgLen > 12L * 1024L * 1024L) return null
+                val bytes = ByteArray(imgLen.toInt())
+                raf.seek(dataBox.dataOffset + 8L)
+                raf.readFully(bytes)
+                bytes
+            }
+        }.getOrNull()
+    }
+
     private fun parseIlstTimestampChapters(raf: RandomAccessFile, ilst: BoxHeader): List<ParsedChapter> {
         val candidateAtomTypes = setOf("ldes", "desc", "\u00A9cmt", "\u00A9lyr")
         for (item in listChildBoxes(raf, ilst.dataOffset, ilst.endOffset)) {
@@ -603,6 +633,74 @@ object Mp3ChapterParser {
             if (parsed.isNotEmpty()) return parsed
         }
         return emptyList()
+    }
+
+    /**
+     * Direct binary fallback for extracting embedded ID3v2 APIC cover art from MP3 files.
+     */
+    fun extractCoverArt(file: File): ByteArray? {
+        if (!file.exists() || !file.isFile || file.length() < 16) return null
+        return runCatching {
+            RandomAccessFile(file, "r").use { raf ->
+                val header = ByteArray(10)
+                raf.readFully(header)
+                if (header[0] != 'I'.code.toByte() || header[1] != 'D'.code.toByte() || header[2] != '3'.code.toByte()) {
+                    return null
+                }
+                val majorVersion = header[3].toInt() and 0xFF
+                if (majorVersion != 3 && majorVersion != 4) return null
+                val flags = header[5].toInt() and 0xFF
+                val tagSize = readSynchsafeInt(header, 6)
+                if (tagSize <= 0 || tagSize > 32 * 1024 * 1024) return null
+
+                val rawTagBytes = ByteArray(minOf(tagSize.toLong(), raf.length() - 10).toInt())
+                raf.readFully(rawTagBytes)
+                val tagBytes = if ((flags and 0x80) != 0) removeUnsynchronisation(rawTagBytes) else rawTagBytes
+
+                var pos = 0
+                if ((flags and 0x40) != 0 && tagBytes.size >= 4) {
+                    val extSize = if (majorVersion == 4) readSynchsafeInt(tagBytes, 0) else readBigEndianInt(tagBytes, 0) + 4
+                    pos += extSize.coerceAtLeast(0)
+                }
+
+                while (pos + 10 <= tagBytes.size) {
+                    if (tagBytes[pos] == 0.toByte()) break
+                    val frameId = String(tagBytes, pos, 4, StandardCharsets.ISO_8859_1)
+                    if (!isValidFrameId(frameId)) break
+                    val frameSize = resolveFrameSize(tagBytes, pos, tagBytes.size, majorVersion)
+                    val frameFlagsLow = tagBytes[pos + 9].toInt() and 0xFF
+                    pos += 10
+                    if (frameSize <= 0 || pos + frameSize > tagBytes.size) break
+
+                    if (frameId == "APIC") {
+                        val rawFrame = if (majorVersion == 4 && (frameFlagsLow and 0x02) != 0) {
+                            removeUnsynchronisation(tagBytes.copyOfRange(pos, pos + frameSize))
+                        } else {
+                            tagBytes.copyOfRange(pos, pos + frameSize)
+                        }
+                        val pic = parseApicFrame(rawFrame)
+                        if (pic != null && pic.size > 32) return pic
+                    }
+                    pos += frameSize
+                }
+                null
+            }
+        }.getOrNull()
+    }
+
+    private fun parseApicFrame(data: ByteArray): ByteArray? {
+        if (data.size < 8) return null
+        val encoding = data[0].toInt() and 0xFF
+        var p = 1
+        // Skip null-terminated MIME type
+        while (p < data.size && data[p] != 0.toByte()) p++
+        p++ // skip null
+        if (p >= data.size) return null
+        p++ // skip picture type byte
+        // Skip null-terminated description
+        p = skipNullTerminatedString(data, p, data.size, encoding)
+        if (p >= data.size) return null
+        return data.copyOfRange(p, data.size)
     }
 
     private fun parseChapFrame(

@@ -79,11 +79,22 @@ class DailySyncWorker(
 
                 try {
                     val activeBookId = app.playerController.activePlayingBookId()
-                    if (settings.isDriveConfigured) {
+
+                    // 1. Pull latest remote caregiver settings (podcasts, Drive folder, sleep timer, 2 AM sync)
+                    val initialBookCount = app.database.bookDao().getAllBooks().size
+                    if (settings.isRemoteCaregiverLinked) {
+                        app.remoteCaregiverClient.syncLinkedProfile(bookCount = initialBookCount)
+                    }
+
+                    // Re-read settings in case the remote Caregiver Portal updated Drive/podcasts!
+                    val refreshed = app.settingsRepository.getSettings()
+
+                    // 2. Sync Google Drive audiobooks
+                    if (refreshed.isDriveConfigured) {
                         app.syncEngine.syncNow(activePlayingBookId = activeBookId)
                     }
 
-                    // Sync configured RSS podcast feeds (e.g., BBC Shipping Forecast)
+                    // 3. Sync configured RSS podcast feeds (e.g., BBC Shipping Forecast)
                     try {
                         app.podcastSyncEngine.syncAllFeeds(
                             activePlayingBookId = activeBookId,
@@ -93,7 +104,14 @@ class DailySyncWorker(
                         app.syncEngine.updateExternalProgress(SyncProgress(isSyncing = false))
                     }
 
-                    if (settings.controlCentreUrl.isNotBlank() || settings.githubRepo.isNotBlank()) {
+                    // 4. Report updated book count & sync summary back to Caregiver Portal heartbeat
+                    if (refreshed.isRemoteCaregiverLinked) {
+                        val updatedBookCount = app.database.bookDao().getAllBooks().size
+                        app.remoteCaregiverClient.syncLinkedProfile(bookCount = updatedBookCount)
+                    }
+
+                    // 5. Check for App Updates via Control Centre / GitHub
+                    if (refreshed.controlCentreUrl.isNotBlank() || refreshed.githubRepo.isNotBlank()) {
                         app.gitHubUpdater.checkAndDownloadUpdate()
                     }
                 } finally {
@@ -170,19 +188,41 @@ class DailySyncWorker(
         private const val CHANNEL_ID = "elderadio_sync"
         private const val NOTIFICATION_ID = 4201
 
-        fun scheduleDailySync(context: Context, wifiOnly: Boolean) {
+        fun scheduleDailySync(
+            context: Context,
+            wifiOnly: Boolean,
+            syncHour: Int = DailySyncSchedule.DEFAULT_SYNC_HOUR,
+            syncMinute: Int = DailySyncSchedule.DEFAULT_SYNC_MINUTE,
+            replaceExisting: Boolean = false
+        ) {
             val constraints = Constraints.Builder()
                 .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
                 .setRequiresBatteryNotLow(true)
                 .build()
 
-            val request = PeriodicWorkRequestBuilder<DailySyncWorker>(24, TimeUnit.HOURS)
+            val initialDelayMs = DailySyncSchedule.computeInitialDelayMs(
+                targetHour = syncHour,
+                targetMinute = syncMinute
+            )
+
+            // Anchored nightly sync (default 2:00 AM with a 30-minute flex window)
+            val request = PeriodicWorkRequestBuilder<DailySyncWorker>(
+                24, TimeUnit.HOURS,
+                30, TimeUnit.MINUTES
+            )
+                .setInitialDelay(initialDelayMs, TimeUnit.MILLISECONDS)
                 .setConstraints(constraints)
                 .build()
 
+            val policy = if (replaceExisting) {
+                ExistingPeriodicWorkPolicy.CANCEL_AND_REENQUEUE
+            } else {
+                ExistingPeriodicWorkPolicy.KEEP
+            }
+
             WorkManager.getInstance(context).enqueueUniquePeriodicWork(
                 PERIODIC_WORK_NAME,
-                ExistingPeriodicWorkPolicy.UPDATE,
+                policy,
                 request
             )
         }

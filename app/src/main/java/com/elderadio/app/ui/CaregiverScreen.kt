@@ -78,8 +78,14 @@ fun CaregiverScreen(
     isCheckingUpdate: Boolean,
     testerStatusMessage: String,
     isLinkingTester: Boolean,
+    remoteProfileStatusMessage: String,
+    isLinkingRemoteProfile: Boolean,
     onSaveDriveConfig: (folderId: String, apiKey: String) -> Unit,
     onSaveSyncPrefs: (wifiOnly: Boolean, deleteRemoved: Boolean) -> Unit,
+    onSaveDailySyncTime: (hour: Int, minute: Int) -> Unit,
+    onPairRemoteProfile: (portalUrl: String, profileId: String, syncCode: String) -> Unit,
+    onSyncRemoteProfileNow: () -> Unit,
+    onUnlinkRemoteProfile: () -> Unit,
     onAddPodcastFeed: (feedUrl: String, customTitle: String, maxEpisodes: Int) -> Unit,
     onRemovePodcastFeed: (feedId: String) -> Unit,
     onSaveSleepTimer: (enabled: Boolean, startMin: Int, endMin: Int, durationMin: Int) -> Unit,
@@ -98,6 +104,10 @@ fun CaregiverScreen(
     var apiKey by remember { mutableStateOf(settings.driveApiKey) }
     var wifiOnly by remember { mutableStateOf(settings.wifiOnlySync) }
     var deleteRemoved by remember { mutableStateOf(settings.deleteRemovedBooks) }
+    var dailySyncMinutes by remember { mutableIntStateOf(settings.dailySyncHour * 60 + settings.dailySyncMinute) }
+
+    var remoteProfileId by remember { mutableStateOf(settings.remoteProfileId) }
+    var remoteSyncCode by remember { mutableStateOf("") }
 
     var sleepEnabled by remember { mutableStateOf(settings.sleepTimerEnabled) }
     var sleepStartMin by remember { mutableIntStateOf(settings.sleepWindowStartMinutes) }
@@ -248,6 +258,16 @@ fun CaregiverScreen(
                     onCheckedChange = {
                         deleteRemoved = it
                         onSaveSyncPrefs(wifiOnly, deleteRemoved)
+                    }
+                )
+
+                TimeStepperRow(
+                    label = "Nightly auto-sync time",
+                    minutesOfDay = dailySyncMinutes,
+                    onChange = { newMins ->
+                        dailySyncMinutes = newMins
+                        onSaveDailySyncTime(newMins / 60, newMins % 60)
+                        savedBanner = "Nightly auto-sync set to ${SleepTimerSchedule.formatMinutesOfDay(newMins)}."
                     }
                 )
 
@@ -734,8 +754,132 @@ fun CaregiverScreen(
                 }
             }
 
-            // 5. Admin / Private Tester Access (bottom of Caregiver Settings)
-            SectionCard(title = "5. Admin / Private Tester Access") {
+            // 5. Remote Caregiver Portal Link (lets family manage podcasts & settings remotely!)
+            SectionCard(title = "5. Remote Caregiver Portal Link") {
+                if (settings.isRemoteCaregiverLinked) {
+                    Card(
+                        colors = CardDefaults.cardColors(containerColor = EldeColors.NavyLight),
+                        border = BorderStroke(2.dp, EldeColors.PlayGreen),
+                        shape = RoundedCornerShape(12.dp),
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Column(
+                            modifier = Modifier.padding(14.dp),
+                            verticalArrangement = Arrangement.spacedBy(4.dp)
+                        ) {
+                            Text(
+                                text = "Linked: ${settings.remoteProfileName.ifBlank { settings.remoteProfileId }}",
+                                fontSize = 16.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = EldeColors.PlayGreen
+                            )
+                            Text(
+                                text = "Caregivers can remotely add podcasts, edit Google Drive, and change sleep timer & nightly sync settings from ${settings.controlCentreUrl}.",
+                                fontSize = 14.sp,
+                                color = EldeColors.TextPrimary
+                            )
+                        }
+                    }
+
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.spacedBy(12.dp)
+                    ) {
+                        Button(
+                            onClick = { onSyncRemoteProfileNow() },
+                            enabled = !isLinkingRemoteProfile,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = EldeColors.PlayGreen,
+                                contentColor = Color.White
+                            ),
+                            modifier = Modifier.weight(1f).height(52.dp)
+                        ) {
+                            Text(
+                                text = if (isLinkingRemoteProfile) "Syncing..." else "Pull Settings Now",
+                                color = Color.White,
+                                fontSize = 15.sp,
+                                fontWeight = FontWeight.Bold
+                            )
+                        }
+                        OutlinedButton(
+                            onClick = {
+                                onUnlinkRemoteProfile()
+                                savedBanner = "Unlinked from Remote Caregiver Portal."
+                            },
+                            border = BorderStroke(2.dp, EldeColors.ErrorText),
+                            colors = ButtonDefaults.outlinedButtonColors(
+                                containerColor = Color.White,
+                                contentColor = EldeColors.ErrorText
+                            ),
+                            modifier = Modifier.weight(1f).height(52.dp)
+                        ) {
+                            Text("Unlink Portal", color = EldeColors.ErrorText, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                        }
+                    }
+                } else {
+                    Text(
+                        text = "Pair this phone once with your Vercel Caregiver Portal so family members can add podcasts and adjust settings remotely without visiting.",
+                        fontSize = 14.sp,
+                        color = EldeColors.TextSecondary
+                    )
+                    OutlinedTextField(
+                        value = controlCentreUrl,
+                        onValueChange = { controlCentreUrl = it },
+                        label = { Text("Caregiver Portal URL (https://...vercel.app)") },
+                        singleLine = true,
+                        colors = inputColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = remoteProfileId,
+                        onValueChange = { remoteProfileId = it },
+                        label = { Text("Profile ID (e.g. grandma-s-phone)") },
+                        singleLine = true,
+                        colors = inputColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    OutlinedTextField(
+                        value = remoteSyncCode,
+                        onValueChange = { remoteSyncCode = it },
+                        label = { Text("Profile Sync Key (from Portal)") },
+                        singleLine = true,
+                        colors = inputColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Button(
+                        onClick = {
+                            onPairRemoteProfile(controlCentreUrl, remoteProfileId, remoteSyncCode)
+                        },
+                        enabled = !isLinkingRemoteProfile && controlCentreUrl.isNotBlank() && remoteProfileId.isNotBlank() && remoteSyncCode.isNotBlank(),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = EldeColors.Navy,
+                            contentColor = Color.White,
+                            disabledContainerColor = EldeColors.DisabledBg,
+                            disabledContentColor = EldeColors.DisabledText
+                        ),
+                        modifier = Modifier.fillMaxWidth().height(54.dp)
+                    ) {
+                        Text(
+                            text = if (isLinkingRemoteProfile) "Linking..." else "Link to Caregiver Portal",
+                            color = if (!isLinkingRemoteProfile && controlCentreUrl.isNotBlank() && remoteProfileId.isNotBlank() && remoteSyncCode.isNotBlank()) Color.White else EldeColors.DisabledText,
+                            fontSize = 16.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                }
+
+                if (remoteProfileStatusMessage.isNotBlank()) {
+                    Text(
+                        text = remoteProfileStatusMessage,
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = EldeColors.Navy
+                    )
+                }
+            }
+
+            // 6. Admin / Private Tester Access (bottom of Caregiver Settings)
+            SectionCard(title = "6. Admin / Private Tester Access") {
                 if (settings.isPrivateTester) {
                     Card(
                         colors = CardDefaults.cardColors(containerColor = EldeColors.UpdateBg),
